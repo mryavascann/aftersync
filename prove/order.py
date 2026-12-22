@@ -37,7 +37,7 @@ def one(number, kind, on, ms):
     while not (new := set(os.listdir(LAYERS)) - before): time.sleep(.0005)
     time.sleep(ms / 1e3); gates = ours.status() if on and ms > 100 else ""
     die(kind, ours); writer.kill(); copy.kill(); mended = come_back(kind, ours); ready()
-    missing, last, there = map(int, ex(M, "/run/o/ordered", "read", DISK, str(number), str(RECORDS), timeout=300).split())
+    missing, last, there = map(int, ex(M, "/run/o/ordered", "read", DISK, str(number), str(RECORDS), timeout=100).split())
     r = dict(first_missing=missing, last_there=last, there=there, later_without_earlier=max(0, there - missing) if missing >= 0 else 0)
     print(kind, "aftersync" if on else "plain", ms, "ms", r, sorted(new), "\n ", gates, "\n ", mended, "\n ", (copy.stdout.read() or "")[:200].strip(), "\n ", storage_said("read back from|frozen", 6), flush=True); return r
 
@@ -47,6 +47,6 @@ try:
         kind, on, ms = re.fullmatch(r"(\w+)(\+aftersync)?@(\d+)", r).groups(); got = one(number, kind, bool(on), int(ms))
         rec(f"{kind}, {'with aftersync' if on else 'plain virtax'}, {ms} ms after the copy began", got)
 except Exception as e:
-    traceback.print_exc(); rec("FAILED", repr(e)[:1500]); print(host(f"tail -n 40 /tmp/aftersync.log; {OURS} status; vx machine list; journalctl -u virtax-storage -u virtax-worker -u virtax-control -p warning -n 40 --no-pager -o cat | cut -c1-400"))
+    traceback.print_exc(); rec("FAILED", repr(e)[:1500]); print(host(f"tail -n 40 /tmp/aftersync.log; {OURS} status; vx machine list; timeout 5 vx machine logs {M} | tail -60; journalctl -u virtax-storage -u virtax-worker -u virtax-control -n 60 --no-pager -o cat | grep -v INFO | cut -c1-400"))
 print(host("tail -n 25 /tmp/aftersync.log")); save(OUT)
 sys.exit("FAILED" in RES)

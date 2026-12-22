@@ -436,15 +436,13 @@ fn a_push_waits_until_its_layer_may_go_and_nothing_else_does() {
     assert_eq!(upper.recv_timeout(SOON).unwrap(), b"written");
     assert_eq!(again.recv_timeout(SOON).unwrap(), b"written");
 
-    // Files that were opened before there was any reason to ask are asked about as well once there is one.
-    let open = std::fs::File::open(layers.join("lyr_2/0")).unwrap();
+    // One that was there before anybody asked, and is opened again: the storage server was started again.
     go(&["lyr_1"]);
     order.watch("lyr_2").unwrap();
-    let (read, seen) = std::sync::mpsc::channel();
-    std::thread::Builder::new().name("virtax-push-lyr".to_owned()).spawn(move || read.send(std::io::read_to_string(open).unwrap())).unwrap();
-    assert!(seen.recv_timeout(SOON).is_err());
+    let after = push(&layers, "lyr_2", "virtax-push-lyr_2");
+    assert!(after.recv_timeout(SOON).is_err());
     std::fs::remove_dir_all(layers.join("lyr_1")).unwrap();
     go(&["lyr_1", "lyr_2"]);
-    assert_eq!(seen.recv_timeout(SOON).unwrap(), "written");
+    assert_eq!(after.recv_timeout(SOON).unwrap(), b"written");
     std::fs::remove_dir_all(layers).unwrap();
 }

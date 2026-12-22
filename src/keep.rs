@@ -143,7 +143,11 @@ impl Keeper {
         // Read after the listing that says which layers are frozen: what is written to those does not grow any more.
         let there: BTreeSet<String> = self.kernel.layers()?.into_iter().filter(|layer| layer.known && layer.written <= layer.durable).map(|layer| layer.name).collect();
         // One that has no files here is not brought to the pool from here.
-        self.order.let_go(may_go(&self.disks, |layer| there.contains(layer) || !self.places.layers.join(layer).exists()))
+        let may_go = may_go(&self.disks, |layer| there.contains(layer) || !self.places.layers.join(layer).exists());
+        for name in self.disks.values().flatten().map(|layer| files::spelled(&layer.name)).filter(|name| !may_go.contains(name)) {
+            self.order.watch(&name)?;
+        }
+        self.order.let_go(may_go)
     }
 
     /// Puts frozen layers on this server's own disk whole, one after the other and without holding anybody up, so that they
@@ -161,9 +165,10 @@ impl Keeper {
         for (name, here) in &self.state.layers {
             let at = self.places.layers.join(name);
             match listed.get(name) {
-                _ if !at.exists() => drop(state.layers.remove(name)),
-                Some(layer) if layer.whole && *here == Here::Synced => drop(state.layers.remove(name)),
-                Some(layer) if !layer.live && *here == Here::Open && self.syncing.is_none() && state.layers[name] == Here::Open => {
+                // One that is still to be written may not have its files yet.
+                None if !at.exists() => drop(state.layers.remove(name)),
+                Some(layer) if layer.whole && (*here == Here::Synced || !at.exists()) => drop(state.layers.remove(name)),
+                Some(layer) if !layer.live && state.layers[name] == Here::Open && self.syncing.is_none() && at.exists() => {
                     self.syncing = Some((name.clone(), std::thread::spawn(move || mend::sync(&at))));
                 }
                 _ => {}
@@ -213,7 +218,6 @@ impl Keeper {
         let on_its_way: BTreeSet<String> = self.disks.values().flatten().filter(|layer| !layer.whole).map(|layer| files::spelled(&layer.name)).collect();
         for layer in on_its_way.difference(&known) {
             if self.places.layers.join(layer).exists() {
-                self.order.watch(layer)?;
                 self.know(layer)?;
             }
         }

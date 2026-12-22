@@ -73,8 +73,8 @@ impl Order {
         Ok(layer.waiting.len())
     }
 
-    /// Has a layer that was there before us wait as well, as far as the kernel still can: a file that was opened when nobody
-    /// asked about reads is read without asking.
+    /// Has a layer that was there before us wait as well. The kernel decides that as a file is opened: those the storage
+    /// server had open by then it goes on reading without asking.
     pub fn watch(&self, name: &str) -> anyhow::Result<()> {
         self.0.watch(&mut self.0.layer(), name)
     }

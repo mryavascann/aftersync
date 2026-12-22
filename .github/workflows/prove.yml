@@ -9,8 +9,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: near, far: "", run: "order.py out/near.json gone@20 gone@200 gone@600 power@20 power@300 gone+aftersync@20 gone+aftersync@300 power+aftersync@20 power+aftersync@300" }
-          - { name: far, far: 20, run: "order.py out/far.json gone@20 gone@200 gone@600 power@20 power@300 gone+aftersync@20 gone+aftersync@300 power+aftersync@20 power+aftersync@300" }
+          - { name: order-plain, far: "", run: "order.py out/order-plain.json gone@200 gone@600 power@300 gone@400 power@600" }
+          - { name: order-ours, far: "", run: "order.py out/order-ours.json gone+aftersync@20 gone+aftersync@200 gone+aftersync@600 gone+aftersync@400 power+aftersync@20 power+aftersync@300 power+aftersync@600" }
+          - { name: order-ours-far, far: 5, run: "order.py out/order-ours-far.json gone+aftersync@200 gone+aftersync@600 power+aftersync@300 power+aftersync@600" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:
