@@ -67,6 +67,9 @@ impl Machine {
         asked[..name.len()].copy_from_slice(name.as_bytes());
         asked[16..18].copy_from_slice(&(libc::IFF_TAP as u16 | libc::IFF_NO_PI as u16).to_ne_bytes());
         assert_eq!(unsafe { libc::ioctl(tap.as_raw_fd(), libc::TUNSETIFF, asked.as_mut_ptr()) }, 0, "{}", std::io::Error::last_os_error());
+        ip(&format!("link set {name} address 02:00:00:00:01:{number:02x}"));
+        // udev has its own idea of a new card's address; it speaks before we do.
+        let _ = Command::new("udevadm").arg("settle").status();
         ip(&format!("addr add 10.231.{number}.1/24 dev {name}"));
         ip(&format!("link set {name} up"));
         let outside = UdpSocket::bind((format!("10.231.{number}.1"), 7000)).unwrap();

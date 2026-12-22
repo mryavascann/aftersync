@@ -137,8 +137,8 @@ out:
 
 static __always_inline bool note_durable(struct layer *l, __u64 through)
 {
+	bool blind, some = false;
 	struct mark *m;
-	bool blind;
 	int i;
 
 	bpf_spin_lock(&l->lock);
@@ -153,9 +153,10 @@ static __always_inline bool note_durable(struct layer *l, __u64 through)
 		l->settled = m->epoch;
 		l->first++;
 		l->marks--;
+		some = true;
 	}
 	/* Nothing was written between the last mark that settled and the next one. */
-	if (l->marks)
+	if (some && l->marks)
 		l->settled = l->mark[l->first & (MARKS - 1)].epoch - 1;
 	l->durable = through;
 	bpf_spin_unlock(&l->lock);
@@ -243,6 +244,7 @@ SEC("syscall")
 int know(struct known *asked)
 {
 	struct host *h = the_host();
+	__u64 written, durable;
 	struct layer *l;
 	char name[NAME];
 	__u32 before;
@@ -255,12 +257,22 @@ int know(struct known *asked)
 	l = bpf_map_lookup_elem(&layers, name);
 	if (!l)
 		return -1;
-	if (asked->written) {
-		note_written(l, asked->written, READ_ONCE(h->epoch));
-		if (asked->durable > READ_ONCE(l->durable))
-			note_durable(l, asked->durable);
-	}
+	written = asked->written;
+	durable = asked->durable;
 	bpf_spin_lock(&l->lock);
+	if (durable > l->durable)
+		l->durable = durable;
+	if (written > l->written) {
+		l->written = written;
+		if (!l->marks) {
+			l->marks = 1;
+			l->mark[l->first & (MARKS - 1)].epoch = 1;
+		}
+		l->mark[(l->first + l->marks - 1) & (MARKS - 1)].end = written;
+	}
+	/* What we did not see being written may be from before any frame that waits. */
+	if (written && l->written > l->durable)
+		l->settled = 0;
 	before = l->known;
 	l->known = 1;
 	bpf_spin_unlock(&l->lock);
