@@ -47,9 +47,9 @@ def left():
 def in_order():
     """Shuts the server down as systemd does, and comes up as after a boot."""
     for m in (M, NEIGHBOUR): vx("machine", "stop", m, "--wait")
-    host(f"systemctl stop aftersync {UNITS}"); host("systemctl stop aftersync-mend"); noted = os.path.exists(f"{HOME}/closed")
+    must(f"systemctl stop aftersync {UNITS}"); must("systemctl stop aftersync-mend"); noted = os.path.exists(f"{HOME}/closed")
     path = f"{HOME}/open.json"; state = json.load(open(path)); state["boot"] = "the boot before"; json.dump(state, open(path, "w")); host(f"{OURS} off")
-    host(f"systemctl start {UNITS} aftersync"); [vx("machine", "start", m, "--wait") for m in (M, NEIGHBOUR)]
+    must(f"systemctl start {UNITS} aftersync"); [vx("machine", "start", m, "--wait") for m in (M, NEIGHBOUR)]
     return dict(noted=noted, said=host("journalctl -u aftersync-mend -n 3 --no-pager -o cat"))
 
 
@@ -58,17 +58,17 @@ try:
     reached(); reached(port=DOOR); FIRST = up()
     step("nothing done, plain virtax", lambda: "")
     for _ in range(2): step(f"a copy taken, plain virtax, {_ + 1}", lambda: vx("disk", "copy", BOOT) and "", settle=1)
-    step("installed", lambda: host("./install.sh"))
-    step("our program killed", lambda: host("systemctl kill -s KILL aftersync; sleep .5; systemctl is-active aftersync"))
-    step("the storage server started again", lambda: host("systemctl restart virtax-storage; journalctl -u aftersync-mend -n 2 --no-pager -o cat"), settle=6)
-    step("the storage server killed", lambda: host("systemctl kill -s KILL virtax-storage"), settle=6)
+    step("installed", lambda: must("./install.sh && systemctl is-active aftersync aftersync-mend"))
+    step("our program killed", lambda: must("systemctl kill -s KILL aftersync && sleep 2 && systemctl is-active aftersync"))
+    step("the storage server started again", lambda: must("systemctl restart virtax-storage && systemctl is-active aftersync && journalctl -u aftersync-mend -n 2 --no-pager -o cat"), settle=6)
+    step("the storage server killed", lambda: must("systemctl kill -s KILL virtax-storage"), settle=6)
     rec("set aside by all this", set_aside())
     step("nothing done", lambda: "")
     for _ in range(3): step(f"a copy taken, {_ + 1}", lambda: vx("disk", "copy", BOOT) and "", settle=1)
     path = "/tmp/order.tsv"; clients = load(path); time.sleep(2); stop(clients); time.sleep(.3)
     print("shut down in order:", in_order()); ready(); ready(m=NEIGHBOUR); r = after(path); rec("shut down in order", dict(told=r["told"], gone=r["gone"], set_aside=set_aside())); q("truncate t"); reached(); reached(port=DOOR); FIRST = up()
     print(host("systemctl --no-pager --plain list-units 'aftersync*' 'virtax*'; journalctl -u aftersync -n 30 --no-pager -o cat"))
-    step("taken away", lambda: host("./install.sh remove"))
+    step("taken away", lambda: must("./install.sh remove"))
     rec("left of it", left())
 except Exception as e:
     traceback.print_exc(); rec("FAILED", repr(e)[:1500]); print(host("systemctl --no-pager status aftersync aftersync-mend virtax-storage | tail -60; vx machine list; journalctl -u aftersync -u aftersync-mend -n 60 --no-pager -o cat"))

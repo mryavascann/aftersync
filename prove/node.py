@@ -10,6 +10,13 @@ def host(command, timeout=120):
     return (r.stdout + r.stderr).strip()
 
 
+def must(command, timeout=120):
+    """As `host`, for what the rest of an experiment stands on."""
+    r = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=timeout)
+    if r.returncode: raise RuntimeError(f"{command} -> {r.returncode}: {(r.stdout + r.stderr)[-600:]}")
+    return (r.stdout + r.stderr).strip()
+
+
 UNITS = " ".join(host("systemctl list-units --plain --no-legend --type=service 'virtax*' | awk '{print $1}'").split())
 SOURCE = host(f"findmnt -no SOURCE {KEEP}")
 print(UNITS, "on", SOURCE, host(f"findmnt -no FSTYPE,OPTIONS {KEEP}"))
@@ -50,6 +57,7 @@ class Ours:
 
 def power_off():
     """ext4 goes down at once, and its own log is not flushed: what was not synced is not there afterwards."""
+    if not os.path.ismount(KEEP): raise SystemExit(f"{KEEP} is not a file system of its own: this would take the whole server down")
     fd = os.open(KEEP, os.O_RDONLY); fcntl.ioctl(fd, 0x8004587D, struct.pack("I", 2)); os.close(fd)
 
 

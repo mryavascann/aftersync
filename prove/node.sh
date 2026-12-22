@@ -19,10 +19,9 @@ if [ -n "${WAN:-}" ]; then
   fi
 fi
 echo "card=$card address=$address"
-# The worker keeps 20 GiB of its disk free, and a hosted runner has 14 in all: give virtax a file system of
-# its own whose size is a promise (a sparse file), so that nothing has to be deleted first.
-free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
-if [ -n "${GITHUB_ACTIONS:-}" ] && [ "$free" -lt 40 ] && ! mountpoint -q /var/lib/virtax; then
+# OWN: virtax gets a file system of its own, one that can go down without this server's. Its size is a promise (a sparse
+# file): the worker keeps 20 GiB of its disk free, and a hosted runner has 14 in all.
+if [ -n "${OWN:-${GITHUB_ACTIONS:-}}" ] && ! mountpoint -q /var/lib/virtax; then
   sudo truncate -s 100G /virtax.img && sudo mkfs.ext4 -q -F -E lazy_itable_init=1,lazy_journal_init=1,nodiscard /virtax.img
   sudo mkdir -p /var/lib/virtax && sudo mount "$(sudo losetup --direct-io=on -f --show /virtax.img)" /var/lib/virtax
   df -h /var/lib/virtax | tail -1
