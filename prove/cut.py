@@ -146,7 +146,7 @@ def one(kind, on, k):
     mended = ours.mend() if on else ""
     host(f"systemctl start {UNITS}"); back = ready(); r = after(path) | dict(back_s=back, sound=sound())
     print(kind, "aftersync" if on else "plain", k, r, "\n ", gates, "\n ", mended, flush=True)
-    print(" ", host("journalctl -u virtax-storage -n 200 --no-pager -o cat | grep -E 'read back from|not served|set aside|frozen|sealed' | tail -5 | cut -c1-260"), flush=True)
+    print(" ", re.sub(r"\x1b\[[0-9;]*m", "", host("journalctl -u virtax-storage -n 200 --no-pager -o cat | grep -E 'read back from|not served|set aside|frozen|sealed' | tail -5 | cut -c1-420")), flush=True)
     q("truncate t"); time.sleep(1.5); return r
 
 

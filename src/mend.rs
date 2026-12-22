@@ -81,21 +81,27 @@ impl Home {
         self.sync()
     }
 
-    /// From here on the layers may be written again.
-    pub fn open(&self) -> anyhow::Result<()> {
-        match std::fs::remove_file(self.0.join("closed")) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error).context("the note that all was closed"),
-            _ => self.sync(),
+    /// Before the storage server starts: sets aside what may be short. Run twice, it does the same as once. Afterwards the
+    /// layers may be written again, so that what was noted of the last shutdown holds no more.
+    pub fn mend(&self, layers: &Path, boot: &str) -> anyhow::Result<Mended> {
+        let note = self.0.join("closed");
+        let closed = note.exists();
+        let mended = self.set_aside(layers, boot, closed)?;
+        if closed {
+            std::fs::remove_file(note)?;
+            self.sync()?;
         }
+        Ok(mended)
     }
 
-    /// Before the storage server starts: sets aside what may be short. Run twice, it does the same as once.
-    pub fn mend(&self, layers: &Path, boot: &str) -> anyhow::Result<Mended> {
+    fn set_aside(&self, layers: &Path, boot: &str, closed: bool) -> anyhow::Result<Mended> {
         let Some(mut state) = self.state()? else { return Ok(Mended::Nothing("nothing was open")) };
         if state.boot == boot {
             return Ok(Mended::Nothing("the server has not been down"));
         }
-        if self.0.join("closed").exists() {
+        if closed {
+            boot.clone_into(&mut state.boot);
+            self.keep(&state)?;
             return Ok(Mended::Nothing("the server was shut down in order"));
         }
         let aside = self.0.join("aside").join(&state.boot);
@@ -104,7 +110,7 @@ impl Home {
             let from = layers.join(layer);
             if from.exists() {
                 std::fs::create_dir_all(&aside)?;
-                set_aside(&from, &aside.join(layer))?;
+                move_away(&from, &aside.join(layer))?;
                 moved.push(layer.clone());
             }
         }
@@ -119,7 +125,7 @@ impl Home {
 }
 
 /// Moves a directory away, onto another disk if it must be.
-fn set_aside(from: &Path, to: &Path) -> anyhow::Result<()> {
+fn move_away(from: &Path, to: &Path) -> anyhow::Result<()> {
     match std::fs::rename(from, to) {
         Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
             let done = std::process::Command::new("mv").arg("-T").args([from, to]).status()?;
@@ -223,7 +229,7 @@ mod tests {
         let server = Server::new("closed", &LAYERS);
         server.home.close(&server.layers).unwrap();
         assert_eq!(server.home.mend(&server.layers, "two").unwrap(), Mended::Nothing("the server was shut down in order"));
-        server.home.open().unwrap();
-        assert!(matches!(server.home.mend(&server.layers, "two").unwrap(), Mended::SetAside(_)));
+        assert_eq!(server.here(), ["lyr_frozen", "lyr_live", "lyr_other"]);
+        assert!(matches!(server.home.mend(&server.layers, "three").unwrap(), Mended::SetAside(_)));
     }
 }

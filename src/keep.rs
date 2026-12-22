@@ -59,7 +59,6 @@ fn waits_for(volumes: &[String], disks: &Disks, settled: &BTreeSet<String>) -> O
 
 impl Keeper {
     pub fn new(kernel: Kernel, places: Places, home: Home) -> anyhow::Result<Self> {
-        home.open()?;
         let state = State { boot: mend::boot()?, layers: home.state()?.unwrap_or_default().layers };
         home.keep(&state)?;
         Ok(Self { kernel, places, disks: Disks::new(), listed: None, home, state })
@@ -91,7 +90,8 @@ impl Keeper {
         let strange = self.kernel.layers()?.iter().any(|layer| !layer.known);
         let unnamed = machines.values().flat_map(|machine| &machine.volumes).any(|volume| !self.disks.contains_key(volume));
         let scoped: BTreeMap<String, Option<Vec<String>>> = self.kernel.gates()?.into_iter().map(|gate| (gate.tap, gate.layers)).collect();
-        if strange || unnamed || scoped.values().any(Option::is_none) || self.listed.is_none_or(|at| at.elapsed() > LISTING_LASTS) {
+        let old = !scoped.is_empty() && self.listed.is_none_or(|at| at.elapsed() > LISTING_LASTS);
+        if strange || unnamed || old || scoped.values().any(Option::is_none) {
             self.disks = self.listing()?;
             self.listed = Some(Instant::now());
         }
@@ -221,16 +221,13 @@ impl Keeper {
 /// Keeps the gates until the process is told to end. The gates stay: they hold and let go without us.
 pub fn run(mut keeper: Keeper) -> anyhow::Result<()> {
     let watch = Watch::new(&keeper.places)?;
-    let mut ready = false;
+    // Ready from the start: a gate that has not been told what to wait for lets nothing go.
+    tell_systemd("READY=1")?;
     let mut said = String::new();
     loop {
         let wait = match keeper.pass() {
             Ok(open) => {
                 said.clear();
-                if !ready {
-                    ready = true;
-                    tell_systemd("READY=1")?;
-                }
                 if open { Duration::from_millis(10) } else { Duration::from_secs(1) }
             }
             Err(error) => {

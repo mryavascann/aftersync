@@ -31,7 +31,7 @@ mod linux {
         #[arg(long, global = true, default_value = "virtax-x")]
         taps: String,
         /// The command that lists every disk's layers
-        #[arg(long, global = true, default_value = "virtax-control layers")]
+        #[arg(long, global = true, default_value = "virtax-control --config /etc/virtax/control.toml layers")]
         listing: String,
         /// Where aftersync keeps what it must know after the server died
         #[arg(long, global = true, default_value = "/var/lib/aftersync")]

@@ -1,0 +1,15 @@
+[Unit]
+Description=After the server died, have virtax read what was open from the pool
+Documentation=https://github.com/mryavascann/aftersync
+RequiresMountsFor=/var/lib/virtax /var/lib/aftersync
+Before=virtax-storage.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/aftersync mend
+# The storage server stops first: it is ordered after this.
+ExecStop=/usr/local/bin/aftersync close
+
+[Install]
+RequiredBy=virtax-storage.service
