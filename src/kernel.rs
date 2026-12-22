@@ -15,6 +15,8 @@ use libbpf_rs::{MapCore, MapFlags, MapHandle, ObjectBuilder, Program, RingBuffer
 const NAME: usize = 64;
 const LAYERS: usize = 16;
 const QUEUE: &str = "aftersync";
+/// The most a card of the pair can carry: what fits a tap fits the queue.
+const MTU: &str = "65535";
 
 static OBJECT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/aftersync.bpf.o"));
 
@@ -233,41 +235,43 @@ impl Kernel {
         }
         // SAFETY: a new descriptor that nobody else has.
         let link = unsafe { OwnedFd::from_raw_fd(link) };
-        pin(link.as_raw_fd(), &self.pins.join("links").join(name))
+        let at = self.pins.join("links").join(name);
+        // One left by a card that is gone, whose index this one has now.
+        let _ = std::fs::remove_file(&at);
+        pin(link.as_raw_fd(), &at)
     }
 
-    /// Puts a gate at a machine's tap. Until its scope is set, everything the machine says waits.
+    /// Puts a gate at a machine's tap. The first step is quick and stops all the machine says, for a machine that was woken
+    /// or copied speaks soon after its tap is there; until the scope is set, everything waits.
     pub fn gate(&self, tap: &str) -> anyhow::Result<()> {
         let at = index(tap)?;
-        if self.sides.lookup(&at.to_ne_bytes(), MapFlags::ANY)?.is_some() {
+        if self.side_of(at).is_some() {
             return Ok(());
         }
-        let (side, end) = (format!("as{at}"), format!("ab{at}"));
-        let _ = run("ip", &["link", "del", &side]);
-        for left in [format!("back-{at}"), format!("leaving-{at}")] {
-            let _ = std::fs::remove_file(self.pins.join("links").join(left));
-        }
-        let mtu = std::fs::read_to_string(format!("/sys/class/net/{tap}/mtu"))?;
-        run("ip", &["link", "add", &side, "mtu", mtu.trim(), "addrgenmode", "none", "type", "veth", "peer", "name", &end, "mtu", mtu.trim(), "addrgenmode", "none"])?;
-        let standing = (|| {
-            for card in [&side, &end] {
-                std::fs::write(format!("/proc/sys/net/ipv6/conf/{card}/disable_ipv6"), "1").or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error) })?;
-            }
-            let (side_at, end_at) = (index(&side)?, index(&end)?);
-            let gate = RawGate { tap: at, ..RawGate::default() };
-            self.gates.update(&side_at.to_ne_bytes(), bytes(&gate), MapFlags::ANY)?;
-            self.sides.update(&end_at.to_ne_bytes(), &side_at.to_ne_bytes(), MapFlags::ANY)?;
-            self.sides.update(&at.to_ne_bytes(), &side_at.to_ne_bytes(), MapFlags::ANY)?;
-            run("tc", &["qdisc", "replace", "dev", &side, "root", "handle", "1:", QUEUE])?;
-            run("ip", &["link", "set", &end, "up"])?;
-            run("ip", &["link", "set", &side, "up"])?;
-            self.stand(&self.back, end_at, &format!("back-{at}"))?;
-            self.stand(&self.leaving, at, &format!("leaving-{at}"))
-        })();
+        let standing = self.stand(&self.leaving, at, &format!("leaving-{at}")).and_then(|()| self.queue(at));
         if standing.is_err() {
             let _ = self.ungate(at);
         }
         standing.with_context(|| format!("a gate at {tap}"))
+    }
+
+    /// Makes the queue of the tap with this index: a pair of cards, what waits standing in front of the first.
+    fn queue(&self, tap: u32) -> anyhow::Result<()> {
+        let (side, end) = (format!("as{tap}"), format!("ab{tap}"));
+        let _ = run("ip", &["link", "del", &side]);
+        run("ip", &["link", "add", &side, "mtu", MTU, "type", "veth", "peer", "name", &end, "mtu", MTU])?;
+        for card in [&side, &end] {
+            // They carry the machine's frames, and none of the host's own.
+            let _ = std::fs::write(format!("/proc/sys/net/ipv6/conf/{card}/disable_ipv6"), "1");
+        }
+        let (side_at, end_at) = (index(&side)?, index(&end)?);
+        self.gates.update(&side_at.to_ne_bytes(), bytes(&RawGate { tap, ..RawGate::default() }), MapFlags::ANY)?;
+        run("tc", &["qdisc", "replace", "dev", &side, "root", "handle", "1:", QUEUE])?;
+        self.stand(&self.back, end_at, &format!("back-{tap}"))?;
+        self.sides.update(&end_at.to_ne_bytes(), &side_at.to_ne_bytes(), MapFlags::ANY)?;
+        run("ip", &["link", "set", &end, "up"])?;
+        run("ip", &["link", "set", &side, "up"])?;
+        Ok(self.sides.update(&tap.to_ne_bytes(), &side_at.to_ne_bytes(), MapFlags::ANY)?)
     }
 
     /// Takes the gate of the tap with this index away; what waits in it is dropped, as frames on a cut cable are.
