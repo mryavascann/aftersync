@@ -9,13 +9,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: pause, far: "", run: "pause.py out/pause.json 16" }
-          - { name: pause-2, far: "", run: "pause.py out/pause-2.json 16" }
-          - { name: restarts, far: "", run: "pause.py out/restarts.json 6 restarts" }
-          - { name: order-1, far: "", run: "order.py out/order-1.json gone@600 gone+aftersync@600 gone@200 gone+aftersync@200" }
-          - { name: order-2, far: "", run: "order.py out/order-2.json gone+aftersync@400 gone@400 gone+aftersync@600 gone@600" }
-          - { name: apps-near, far: "", run: "apps.py out/apps-near.json /tmp/waits/virtax-worker" }
-          - { name: apps-far, far: 5, run: "apps.py out/apps-far.json /tmp/waits/virtax-worker" }
+          - { name: full-8, far: "", pool: 8GiB, run: "full.py out/full-8.json" }
+          - { name: full-32, far: "", pool: 32GiB, run: "full.py out/full-32.json" }
+          - { name: pause, far: "", pool: 32GiB, run: "pause.py out/pause.json 16" }
+          - { name: pause-2, far: "", pool: 32GiB, run: "pause.py out/pause-2.json 16" }
+          - { name: born, far: "", pool: 32GiB, run: "born.py out/born.json 6" }
+          - { name: stream, far: "", pool: 8GiB, run: "stream.py out/stream.json 3" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:
@@ -28,7 +27,7 @@ jobs:
       - name: node
         run: |
           [ -z "${{ matrix.far }}" ] || { sudo bash prove/far.sh make; export POOL_FILE=/var/lib/virtax-pool/pool.img; }
-          WAN=1 bash prove/node.sh
+          POOL=${{ matrix.pool }} WAN=1 bash prove/node.sh
       - if: contains(matrix.run, '/tmp/waits')
         run: gh run download 51169918727 -n worker-flush-waits -D /tmp/waits && ls -la /tmp/waits
         env: { GH_TOKEN: "${{ github.token }}" }

@@ -87,4 +87,5 @@ def standing():
     """Where every thread of the storage server, the worker and ours stands."""
     print(host("""for p in $(pgrep -f 'virtax-worker|virtax-vmm|aftersync run'); do echo "== $p $(tr '\\0' ' ' </proc/$p/cmdline | cut -c1-90)";
       for t in /proc/$p/task/*; do w=$(cat $t/wchan); s=$(awk '/^State/{print $2}' $t/status); case "$w" in futex_*|ep_poll|do_epoll*|hrtimer*|0) [ $s = D ] || continue;; esac; echo "$s $(cat $t/comm) $w: $(head -6 $t/stack | sed 's/.*\\] //; s/+.*//' | tr '\\n' ' ')"; done; done | cut -c1-260 | head -120"""))
+    print("the pool:", host("journalctl -u virtax-storage -n 4000 --no-pager -o cat | grep -iE 'segments free|room' | tail -3 | cut -c1-500"))
     print(host(f"for p in $(pgrep -f 'aftersync run'); do grep -l fanotify /proc/$p/fdinfo/* | xargs cat; done | head -40; {OURS} status; tail -n 15 /tmp/aftersync.log; dmesg | tail -20"))
