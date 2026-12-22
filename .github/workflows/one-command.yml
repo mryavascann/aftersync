@@ -1,0 +1,14 @@
+# What the README tells a reader to type, on a server that has nothing on it.
+name: one-command
+on: { push: { branches: [main], paths: [prove.sh, .github/workflows/one-command.yml] }, workflow_dispatch: {} }
+permissions: { contents: read }
+jobs:
+  prove:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./prove.sh short
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: out, path: out, if-no-files-found: ignore }
