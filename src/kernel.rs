@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
-use libbpf_rs::{MapCore, MapFlags, MapHandle, ObjectBuilder, ProgramFd, RingBufferBuilder};
+use libbpf_rs::{MapCore, MapFlags, MapHandle, ObjectBuilder, Program, RingBufferBuilder};
 
 /// As `NAME` and `LAYERS` on the kernel side.
 const NAME: usize = 64;
@@ -168,7 +168,7 @@ impl Kernel {
             Self::load(pins).with_context(|| format!("load the kernel side into {}", pins.display()))?;
         }
         let map = |name: &str| MapHandle::from_pinned_path(pins.join("maps").join(name)).with_context(|| format!("the map {name}"));
-        let program = |name: &str| ProgramFd::fd_from_pinned_path(pins.join("programs").join(name)).with_context(|| format!("the program {name}"));
+        let program = |name: &str| Program::fd_from_pinned_path(pins.join("programs").join(name)).with_context(|| format!("the program {name}"));
         let kernel = Self {
             hosts: map("hosts")?,
             layers: map("layers")?,
