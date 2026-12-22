@@ -116,14 +116,8 @@ impl Keeper {
 
     /// Looks at everything once and puts right what is not. Says how soon to look again.
     pub fn pass(&mut self) -> anyhow::Result<Duration> {
-        let taps = self.taps()?;
         // First of all: a machine that has just come may already be speaking.
-        for (tap, index) in &taps {
-            if !self.kernel.gated().contains(index) {
-                self.kernel.gate(tap)?;
-                eprintln!("{tap}: a gate is there");
-            }
-        }
+        let taps = self.gate_all()?;
         for gone in self.kernel.gated().into_iter().filter(|index| !taps.values().any(|tap| tap == index)) {
             self.kernel.ungate(gone)?;
         }
@@ -318,6 +312,18 @@ impl Keeper {
         self.kernel.know(layer, Some(found))
     }
 
+    /// Sees to it that every machine's tap has a gate, and names them.
+    fn gate_all(&self) -> anyhow::Result<BTreeMap<String, u32>> {
+        let (taps, gated) = (self.taps()?, self.kernel.gated());
+        for tap in taps.iter().filter(|(_, index)| !gated.contains(index)).map(|(tap, _)| tap) {
+            self.kernel.gate(tap)?;
+            let left =
+                std::fs::read_to_string(format!("/sys/class/net/{tap}/statistics/rx_packets")).unwrap_or_default();
+            eprintln!("{tap}: a gate is there; {} frames had left before", left.trim());
+        }
+        Ok(taps)
+    }
+
     fn taps(&self) -> anyhow::Result<BTreeMap<String, u32>> {
         let mut taps = BTreeMap::new();
         for card in std::fs::read_dir("/sys/class/net")? {
@@ -352,6 +358,9 @@ impl Keeper {
     }
 
     fn listing(&self) -> anyhow::Result<Disks> {
+        fn read(from: Option<impl std::io::Read + Send + 'static>) -> JoinHandle<std::io::Result<String>> {
+            std::thread::spawn(move || from.map(std::io::read_to_string).unwrap_or_else(|| Ok(String::new())))
+        }
         let (program, arguments) = self.places.listing.split_first().context("no command to list the layers with")?;
         let mut listing = Command::new(program)
             .args(arguments)
@@ -360,24 +369,27 @@ impl Keeper {
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| program.clone())?;
-        let id = listing.id() as libc::pid_t;
-        let (said, wrong) = (listing.stdout.take(), listing.stderr.take());
-        let (ended, end) = std::sync::mpsc::channel::<()>();
-        // Whoever waits for this listing holds machines up: it is ended when the control node does not answer.
-        let clock = std::thread::spawn(move || {
-            if end.recv_timeout(LISTING_TAKES) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-                // SAFETY: a plain call. The process is not waited for before this has ended, so the number is still its own.
-                unsafe { libc::kill(id, libc::SIGKILL) };
+        let (said, wrong) = (read(listing.stdout.take()), read(listing.stderr.take()));
+        let began = Instant::now();
+        while !said.is_finished() || !wrong.is_finished() {
+            // Whoever waits for this holds machines up: it is ended when the control node does not answer.
+            if began.elapsed() > LISTING_TAKES {
+                listing.kill()?;
             }
-        });
-        let wrong = std::thread::spawn(move || wrong.map(std::io::read_to_string));
-        let said = said.map(std::io::read_to_string).transpose();
-        drop(ended);
-        let _ = clock.join();
+            // A machine that comes now may speak at once. What goes wrong here is tried again, and told, in the next pass.
+            // Before the first listing no gate would know what to wait for, and machines that run already go on.
+            if self.listed.is_some() {
+                let _ = self.gate_all();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let status = listing.wait()?;
-        let wrong = wrong.join().ok().flatten().and_then(Result::ok).unwrap_or_default();
-        ensure!(status.success(), "{program} {}: {status} {}", arguments.join(" "), wrong.trim());
-        virtax::disks(&said?.unwrap_or_default())
+        let text = |read: JoinHandle<std::io::Result<String>>| {
+            read.join().unwrap_or_else(|_| Err(std::io::Error::other("what it said was not read")))
+        };
+        let (said, wrong) = (text(said), text(wrong));
+        ensure!(status.success(), "{program} {}: {status} {}", arguments.join(" "), wrong.unwrap_or_default().trim());
+        virtax::disks(&said?)
     }
 }
 
