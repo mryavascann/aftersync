@@ -8,6 +8,7 @@ use anyhow::{Context, ensure};
 
 use crate::files;
 use crate::kernel::Kernel;
+use crate::mend::{self, Here, Home, State};
 use crate::virtax::{self, Disks, Layer, Machines};
 
 /// How long a listing of the disks' layers is used for when nothing says that it is old.
@@ -31,6 +32,8 @@ pub struct Keeper {
     places: Places,
     disks: Disks,
     listed: Option<Instant>,
+    home: Home,
+    state: State,
 }
 
 /// What a machine's gate has to wait for: the layers that still have something on its way, or may yet. None when a disk of it
@@ -55,8 +58,11 @@ fn waits_for(volumes: &[String], disks: &Disks, settled: &BTreeSet<String>) -> O
 }
 
 impl Keeper {
-    pub fn new(kernel: Kernel, places: Places) -> Self {
-        Self { kernel, places, disks: Disks::new(), listed: None }
+    pub fn new(kernel: Kernel, places: Places, home: Home) -> anyhow::Result<Self> {
+        home.open()?;
+        let state = State { boot: mend::boot()?, layers: home.state()?.unwrap_or_default().layers };
+        home.keep(&state)?;
+        Ok(Self { kernel, places, disks: Disks::new(), listed: None, home, state })
     }
 
     pub fn kernel(&self) -> &Kernel {
@@ -91,11 +97,40 @@ impl Keeper {
         }
         let mut open = self.tell(&machines, &scoped)?;
         open |= self.meet()?;
+        self.settle()?;
         Ok(open)
     }
 
+    /// Puts frozen layers on this server's disk whole, so that they need not be read from a pool that may not have them yet,
+    /// and lets go of those the pool has.
+    fn settle(&mut self) -> anyhow::Result<()> {
+        let listed: BTreeMap<String, &Layer> = self.disks.values().flatten().map(|layer| (files::spelled(&layer.name), layer)).collect();
+        let mut state = self.state.clone();
+        for (name, here) in &self.state.layers {
+            let at = self.places.layers.join(name);
+            match listed.get(name) {
+                _ if !at.exists() => drop(state.layers.remove(name)),
+                Some(layer) if layer.whole => drop(state.layers.remove(name)),
+                Some(layer) if !layer.live && *here == Here::Open => {
+                    mend::sync(&at)?;
+                    state.layers.insert(name.clone(), Here::Synced);
+                }
+                _ => {}
+            }
+        }
+        self.note(state)
+    }
+
+    fn note(&mut self, state: State) -> anyhow::Result<()> {
+        if state != self.state {
+            self.home.keep(&state)?;
+            self.state = state;
+        }
+        Ok(())
+    }
+
     /// Gives every gate its scope, and takes the layers in it in.
-    fn tell(&self, machines: &Machines, scoped: &BTreeMap<String, Option<Vec<String>>>) -> anyhow::Result<bool> {
+    fn tell(&mut self, machines: &Machines, scoped: &BTreeMap<String, Option<Vec<String>>>) -> anyhow::Result<bool> {
         let layers = self.kernel.layers()?;
         let settled: BTreeSet<String> = layers.iter().filter(|layer| layer.known && layer.written <= layer.durable).map(|layer| layer.name.clone()).collect();
         let known: BTreeSet<&String> = layers.iter().filter(|layer| layer.known).map(|layer| &layer.name).collect();
@@ -121,7 +156,7 @@ impl Keeper {
 
     /// Finds a place for the layers nobody has told us of. One that no disk has may be so new that it is not recorded yet:
     /// it holds every gate until it is, or until it is gone.
-    fn meet(&self) -> anyhow::Result<bool> {
+    fn meet(&mut self) -> anyhow::Result<bool> {
         let recorded: BTreeSet<String> = self.disks.values().flatten().map(|layer| files::spelled(&layer.name)).collect();
         let waited: BTreeSet<String> = self.kernel.gates()?.into_iter().filter_map(|gate| gate.layers).flatten().collect();
         let mut open = false;
@@ -141,8 +176,15 @@ impl Keeper {
         Ok(open)
     }
 
-    fn know(&self, layer: &str) -> anyhow::Result<()> {
-        let found = files::found(&self.places.layers.join(layer))?;
+    /// Takes a layer in. That it is open is on the disk before anything that hangs on it is said.
+    fn know(&mut self, layer: &str) -> anyhow::Result<()> {
+        let at = self.places.layers.join(layer);
+        if at.exists() && !self.state.layers.contains_key(layer) {
+            let mut state = self.state.clone();
+            state.layers.insert(layer.to_owned(), Here::Open);
+            self.note(state)?;
+        }
+        let found = files::found(&at)?;
         self.kernel.know(layer, Some(found))
     }
 

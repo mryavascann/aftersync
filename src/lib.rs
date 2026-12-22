@@ -7,3 +7,5 @@ pub mod files;
 pub mod keep;
 #[cfg(target_os = "linux")]
 pub mod kernel;
+#[cfg(target_os = "linux")]
+pub mod mend;

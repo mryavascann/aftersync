@@ -14,6 +14,7 @@ mod linux {
 
     use aftersync::keep::{self, Keeper, Places};
     use aftersync::kernel::Kernel;
+    use aftersync::mend::{self, Home, Mended};
     use clap::{Parser, Subcommand};
 
     /// Nothing leaves a virtax machine until what it wrote before is in the pool
@@ -32,6 +33,9 @@ mod linux {
         /// The command that lists every disk's layers
         #[arg(long, global = true, default_value = "virtax-control layers")]
         listing: String,
+        /// Where aftersync keeps what it must know after the server died
+        #[arg(long, global = true, default_value = "/var/lib/aftersync")]
+        home: PathBuf,
         /// Where the kernel side is kept
         #[arg(long, global = true, default_value = "/sys/fs/bpf/aftersync")]
         pins: PathBuf,
@@ -47,6 +51,10 @@ mod linux {
         Status,
         /// Take every gate away; what machines say leaves at once again
         Off,
+        /// Before the storage server starts: if the server died, have what was open read from the pool
+        Mend,
+        /// After the storage server has ended in order: note that all is on this server's disk
+        Close,
     }
 
     pub fn main() -> anyhow::Result<()> {
@@ -61,7 +69,7 @@ mod linux {
                     taps: flags.taps,
                     listing: flags.listing.split_whitespace().map(str::to_owned).collect(),
                 };
-                keep::run(Keeper::new(kernel()?, places))
+                keep::run(Keeper::new(kernel()?, places, Home::new(&flags.home)?)?)
             }
             Command::Status => {
                 if !Kernel::is_up(&flags.pins) {
@@ -74,6 +82,14 @@ mod linux {
                 true => kernel()?.down(),
                 false => Ok(()),
             },
+            Command::Mend => {
+                match Home::new(&flags.home)?.mend(&flags.layers, &mend::boot()?)? {
+                    Mended::Nothing(why) => println!("nothing to mend: {why}"),
+                    Mended::SetAside(layers) => println!("the server died; to be read from the pool: {}", layers.join(", ")),
+                }
+                Ok(())
+            }
+            Command::Close => Home::new(&flags.home)?.close(&flags.layers),
         }
     }
 

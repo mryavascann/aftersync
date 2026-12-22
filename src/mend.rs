@@ -1,0 +1,229 @@
+//! After the server died without warning: what a disk's layer has here may be shorter than what the pool has, and virtax opens
+//! the one that is here. All that a machine was let say is in the pool, so the layers that were open are opened from there.
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Write;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, ensure};
+use serde::{Deserialize, Serialize};
+
+/// How a layer that is not whole in the pool stands on this server's own disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Here {
+    /// It may be short: it is still written, or was not synced.
+    Open,
+    /// Frozen, and synced since: all of it is here, whatever the pool has.
+    Synced,
+}
+
+/// What has to be known after the server died. It is on the disk before a machine is let say anything that hangs on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    /// The boot the layers were open in.
+    pub boot: String,
+    /// By the names of their directories.
+    pub layers: BTreeMap<String, Here>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Mended {
+    /// Virtax may open what is here: the storage server was only started again, or the server was shut down in order.
+    Nothing(&'static str),
+    /// These were set aside, so that they are read from the pool.
+    SetAside(Vec<String>),
+}
+
+pub fn boot() -> anyhow::Result<String> {
+    Ok(std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?.trim().to_owned())
+}
+
+/// Where the state is kept, and what was set aside.
+#[derive(Clone, Debug)]
+pub struct Home(PathBuf);
+
+impl Home {
+    pub fn new(at: &Path) -> anyhow::Result<Self> {
+        std::fs::create_dir_all(at).with_context(|| at.display().to_string())?;
+        Ok(Self(at.to_owned()))
+    }
+
+    pub fn state(&self) -> anyhow::Result<Option<State>> {
+        match std::fs::read(self.0.join("open.json")) {
+            Ok(state) => Ok(Some(serde_json::from_slice(&state).context("what was open")?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).context("what was open"),
+        }
+    }
+
+    /// Returns once it is on the disk.
+    pub fn keep(&self, state: &State) -> anyhow::Result<()> {
+        let new = self.0.join("open.json.new");
+        let mut file = File::create(&new)?;
+        file.write_all(&serde_json::to_vec_pretty(state)?)?;
+        file.sync_all()?;
+        std::fs::rename(&new, self.0.join("open.json"))?;
+        self.sync()
+    }
+
+    fn sync(&self) -> anyhow::Result<()> {
+        Ok(File::open(&self.0)?.sync_all()?)
+    }
+
+    /// Notes that all is on this server's disk: the storage server has ended, and what it wrote is synced.
+    pub fn close(&self, layers: &Path) -> anyhow::Result<()> {
+        let disk = File::open(layers).with_context(|| layers.display().to_string())?;
+        // SAFETY: the descriptor is ours and open.
+        ensure!(unsafe { libc::syncfs(disk.as_raw_fd()) } == 0, "sync {}: {}", layers.display(), std::io::Error::last_os_error());
+        File::create(self.0.join("closed"))?.sync_all()?;
+        self.sync()
+    }
+
+    /// From here on the layers may be written again.
+    pub fn open(&self) -> anyhow::Result<()> {
+        match std::fs::remove_file(self.0.join("closed")) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error).context("the note that all was closed"),
+            _ => self.sync(),
+        }
+    }
+
+    /// Before the storage server starts: sets aside what may be short. Run twice, it does the same as once.
+    pub fn mend(&self, layers: &Path, boot: &str) -> anyhow::Result<Mended> {
+        let Some(mut state) = self.state()? else { return Ok(Mended::Nothing("nothing was open")) };
+        if state.boot == boot {
+            return Ok(Mended::Nothing("the server has not been down"));
+        }
+        if self.0.join("closed").exists() {
+            return Ok(Mended::Nothing("the server was shut down in order"));
+        }
+        let aside = self.0.join("aside").join(&state.boot);
+        let mut moved = Vec::new();
+        for (layer, _) in state.layers.iter().filter(|(_, here)| **here == Here::Open) {
+            let from = layers.join(layer);
+            if from.exists() {
+                std::fs::create_dir_all(&aside)?;
+                set_aside(&from, &aside.join(layer))?;
+                moved.push(layer.clone());
+            }
+        }
+        for left in std::fs::read_dir(self.0.join("aside")).into_iter().flatten().flatten().filter(|left| left.path() != aside) {
+            std::fs::remove_dir_all(left.path())?;
+        }
+        File::open(layers)?.sync_all()?;
+        boot.clone_into(&mut state.boot);
+        self.keep(&state)?;
+        Ok(Mended::SetAside(moved))
+    }
+}
+
+/// Moves a directory away, onto another disk if it must be.
+fn set_aside(from: &Path, to: &Path) -> anyhow::Result<()> {
+    match std::fs::rename(from, to) {
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            let done = std::process::Command::new("mv").arg("-T").args([from, to]).status()?;
+            ensure!(done.success(), "{} cannot be set aside", from.display());
+            Ok(())
+        }
+        moved => moved.with_context(|| format!("{} cannot be set aside", from.display())),
+    }
+}
+
+/// Puts all of a frozen layer on this server's own disk.
+pub fn sync(layer: &Path) -> anyhow::Result<()> {
+    for file in std::fs::read_dir(layer).with_context(|| layer.display().to_string())? {
+        match File::open(file?.path()) {
+            Ok(file) => file.sync_data()?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).with_context(|| layer.display().to_string()),
+        }
+    }
+    Ok(File::open(layer)?.sync_all()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Server {
+        at: PathBuf,
+        home: Home,
+        layers: PathBuf,
+    }
+
+    impl Server {
+        /// A server that had `layers` open when boot "one" ended.
+        fn new(name: &str, layers: &[(&str, Here)]) -> Self {
+            let at = std::env::temp_dir().join(format!("aftersync-mend-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&at);
+            let home = Home::new(&at.join("home")).unwrap();
+            let there = at.join("layers");
+            for (layer, _) in layers {
+                std::fs::create_dir_all(there.join(layer)).unwrap();
+                std::fs::write(there.join(layer).join("0"), layer).unwrap();
+            }
+            home.keep(&State { boot: "one".to_owned(), layers: layers.iter().map(|(layer, here)| ((*layer).to_owned(), *here)).collect() }).unwrap();
+            Self { at, home, layers: there }
+        }
+
+        fn here(&self) -> Vec<String> {
+            let mut here: Vec<String> = std::fs::read_dir(&self.layers).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+            here.sort();
+            here
+        }
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.at);
+        }
+    }
+
+    const LAYERS: [(&str, Here); 3] = [("lyr_frozen", Here::Synced), ("lyr_live", Here::Open), ("lyr_other", Here::Open)];
+
+    #[test]
+    fn after_the_server_died_what_may_be_short_is_set_aside_and_kept() {
+        let server = Server::new("died", &LAYERS);
+        std::fs::create_dir_all(server.layers.join("lyr_image")).unwrap();
+        assert_eq!(server.home.mend(&server.layers, "two").unwrap(), Mended::SetAside(vec!["lyr_live".to_owned(), "lyr_other".to_owned()]));
+        assert_eq!(server.here(), ["lyr_frozen", "lyr_image"]);
+        assert_eq!(std::fs::read(server.at.join("home/aside/one/lyr_live/0")).unwrap(), b"lyr_live");
+        assert_eq!(server.home.mend(&server.layers, "two").unwrap(), Mended::Nothing("the server has not been down"));
+    }
+
+    #[test]
+    fn a_mend_that_was_cut_short_is_done_again_and_loses_nothing() {
+        let server = Server::new("twice", &LAYERS);
+        // It died after the first move, before it could note that it was done.
+        std::fs::create_dir_all(server.at.join("home/aside/one")).unwrap();
+        std::fs::rename(server.layers.join("lyr_live"), server.at.join("home/aside/one/lyr_live")).unwrap();
+        assert_eq!(server.home.mend(&server.layers, "three").unwrap(), Mended::SetAside(vec!["lyr_other".to_owned()]));
+        assert!(server.at.join("home/aside/one/lyr_live/0").exists());
+    }
+
+    #[test]
+    fn a_second_death_sets_aside_what_was_opened_since() {
+        let server = Server::new("again", &LAYERS);
+        server.home.mend(&server.layers, "two").unwrap();
+        std::fs::create_dir_all(server.layers.join("lyr_live")).unwrap();
+        assert_eq!(server.home.mend(&server.layers, "three").unwrap(), Mended::SetAside(vec!["lyr_live".to_owned()]));
+        assert!(!server.at.join("home/aside/one").exists(), "only the last ones are kept");
+    }
+
+    #[test]
+    fn nothing_is_touched_when_only_the_storage_server_was_started_again() {
+        let server = Server::new("same", &LAYERS);
+        assert_eq!(server.home.mend(&server.layers, "one").unwrap(), Mended::Nothing("the server has not been down"));
+        assert_eq!(server.here(), ["lyr_frozen", "lyr_live", "lyr_other"]);
+    }
+
+    #[test]
+    fn nothing_is_touched_after_a_shutdown_in_order_and_the_note_of_it_holds_once() {
+        let server = Server::new("closed", &LAYERS);
+        server.home.close(&server.layers).unwrap();
+        assert_eq!(server.home.mend(&server.layers, "two").unwrap(), Mended::Nothing("the server was shut down in order"));
+        server.home.open().unwrap();
+        assert!(matches!(server.home.mend(&server.layers, "two").unwrap(), Mended::SetAside(_)));
+    }
+}

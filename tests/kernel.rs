@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use aftersync::keep::{Keeper, Places};
 use aftersync::kernel::Kernel;
+use aftersync::mend::{Here, Home};
 
 const SOON: Duration = Duration::from_millis(150);
 
@@ -350,7 +351,7 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
     let write = |rows: &str| std::fs::write(&listing, format!("DISK\tdsk_a\nOPEN\tworker-0\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\nlyr_image\tfrozen\tyes\t1\n{rows}")).unwrap();
     write("dsk_a.1\tlive\t-\t0\n");
     let places = Places { layers: lab.storage.0.clone(), held: home.join("held.json"), taps: "astest".to_owned(), listing: vec!["cat".to_owned(), listing.display().to_string()] };
-    let mut keeper = Keeper::new(lab.kernel.take().unwrap(), places);
+    let mut keeper = Keeper::new(lab.kernel.take().unwrap(), places, Home::new(&home.join("home")).unwrap()).unwrap();
 
     machine.say(1);
     assert_eq!(machine.heard(SOON), [1], "nobody is at the gate yet");
@@ -379,6 +380,9 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
     assert_eq!(machine.heard(SOON), [] as [u32; 0], "the frozen layer under it is not in the pool");
     lab.storage.push("dsk_a%2e1", 12288);
     assert_eq!(machine.heard(SOON), [4]);
+
+    let state = Home::new(&home.join("home")).unwrap().state().unwrap().unwrap();
+    assert_eq!(state.layers.into_iter().collect::<Vec<_>>(), [("dsk_a%2e1".to_owned(), Here::Synced), ("lyr_next".to_owned(), Here::Open)]);
 
     drop(machine);
     keeper.pass().unwrap();
