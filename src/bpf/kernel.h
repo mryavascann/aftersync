@@ -28,7 +28,7 @@ struct Qdisc {
 };
 #pragma clang attribute pop
 
-struct bpf_sk_buff_ptr;
+struct bpf_sk_buff_ptr { struct sk_buff *skb; };
 struct nlattr;
 struct netlink_ext_ack;
 

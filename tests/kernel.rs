@@ -111,7 +111,14 @@ impl Lab {
         if let Ok(left) = Kernel::up(&pins, &storage.0) {
             let _ = left.down();
         }
-        let kernel = Some(Kernel::up(&pins, &storage.0).unwrap_or_else(|error| panic!("{error:#}")));
+        let kernel = match Kernel::up(&pins, &storage.0) {
+            Ok(kernel) => Some(kernel),
+            // The other tests would only say the same.
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(1);
+            }
+        };
         Self { storage, kernel }
     }
 
