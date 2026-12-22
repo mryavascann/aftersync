@@ -1,0 +1,329 @@
+//! The kernel side against a machine and a storage server of our own making: a tap we speak into, and files written the way
+//! the storage server writes them. Needs root and a kernel from 6.17: `sudo cargo test --test kernel -- --ignored --test-threads=1`.
+#![cfg(target_os = "linux")]
+#![allow(clippy::unwrap_used)]
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::net::UdpSocket;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use aftersync::kernel::Kernel;
+
+const SOON: Duration = Duration::from_millis(150);
+
+struct Storage(PathBuf);
+
+impl Storage {
+    fn new() -> Self {
+        let at = std::env::temp_dir().join(format!("aftersync-{}/layers", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        std::fs::create_dir_all(&at).unwrap();
+        Self(at)
+    }
+
+    /// The machine's write lands in the layer's log, its last byte at `end`.
+    fn write(&self, layer: &str, end: u64) {
+        let segment = (end - 1) / (64 << 20);
+        let within = end - segment * (64 << 20);
+        std::fs::create_dir_all(self.0.join(layer)).unwrap();
+        let log = OpenOptions::new().create(true).truncate(false).write(true).open(self.0.join(layer).join(segment.to_string())).unwrap();
+        assert_eq!(log.write_at(&[7; 512], within - 512).unwrap(), 512);
+    }
+
+    /// The pool has the log up to `through`.
+    fn push(&self, layer: &str, through: u64) {
+        let mut mark = b"VXPU\x01\0\0\0tagtagta".to_vec();
+        mark.extend(through.to_le_bytes());
+        mark.resize(4096, 0);
+        std::fs::create_dir_all(self.0.join(layer)).unwrap();
+        let at = self.0.join(layer).join("pushed.new");
+        File::create(&at).unwrap().write_all(&mark).unwrap();
+        std::fs::rename(&at, self.0.join(layer).join("pushed")).unwrap();
+    }
+}
+
+fn ip(arguments: &str) {
+    let done = Command::new("ip").args(arguments.split(' ')).output().unwrap();
+    assert!(done.status.success(), "ip {arguments}: {}", String::from_utf8_lossy(&done.stderr));
+}
+
+/// A machine: what is written into its tap is what it says. Someone outside listens.
+struct Machine {
+    tap: File,
+    name: String,
+    outside: UdpSocket,
+    frame: Vec<u8>,
+}
+
+impl Machine {
+    fn new(number: u8) -> Self {
+        let tap = OpenOptions::new().read(true).write(true).open("/dev/net/tun").unwrap();
+        let name = format!("astest{number}");
+        let mut asked = [0u8; 40];
+        asked[..name.len()].copy_from_slice(name.as_bytes());
+        asked[16..18].copy_from_slice(&(libc::IFF_TAP as u16 | libc::IFF_NO_PI as u16).to_ne_bytes());
+        assert_eq!(unsafe { libc::ioctl(tap.as_raw_fd(), libc::TUNSETIFF, asked.as_mut_ptr()) }, 0, "{}", std::io::Error::last_os_error());
+        ip(&format!("addr add 10.231.{number}.1/24 dev {name}"));
+        ip(&format!("link set {name} up"));
+        let outside = UdpSocket::bind((format!("10.231.{number}.1"), 7000)).unwrap();
+        let mac: Vec<u8> = std::fs::read_to_string(format!("/sys/class/net/{name}/address")).unwrap().trim().split(':').map(|byte| u8::from_str_radix(byte, 16).unwrap()).collect();
+        let mut frame = mac;
+        frame.extend([2, 0, 0, 0, 0, number, 8, 0]);
+        frame.extend([0x45, 0, 0, 32, 0, 0, 0, 0, 64, 17, 0, 0, 10, 231, number, 2, 10, 231, number, 1]);
+        let mut sum: u32 = frame[14..34].chunks(2).map(|pair| u32::from(u16::from_be_bytes([pair[0], pair[1]]))).sum();
+        sum = (sum & 0xffff) + (sum >> 16);
+        let sum = !((sum & 0xffff) + (sum >> 16)) as u16;
+        frame[24..26].copy_from_slice(&sum.to_be_bytes());
+        frame.extend([0x1b, 0x58, 0x1b, 0x58, 0, 12, 0, 0]);
+        Self { tap, name, outside, frame }
+    }
+
+    fn say(&self, word: u32) {
+        let frame = [&self.frame[..], &word.to_be_bytes()].concat();
+        assert_eq!((&self.tap).write(&frame).unwrap(), frame.len());
+    }
+
+    /// Everything heard outside before nothing is heard for `quiet`.
+    fn heard(&self, quiet: Duration) -> Vec<u32> {
+        self.outside.set_read_timeout(Some(quiet)).unwrap();
+        let mut words = Vec::new();
+        let mut word = [0; 4];
+        while self.outside.recv(&mut word).is_ok() {
+            words.push(u32::from_be_bytes(word));
+        }
+        words
+    }
+}
+
+struct Lab {
+    storage: Storage,
+    kernel: Option<Kernel>,
+}
+
+impl Lab {
+    fn new() -> Self {
+        let storage = Storage::new();
+        let pins = PathBuf::from("/sys/fs/bpf/aftersync-test");
+        if let Ok(left) = Kernel::up(&pins, &storage.0) {
+            let _ = left.down();
+        }
+        let kernel = Some(Kernel::up(&pins, &storage.0).unwrap_or_else(|error| panic!("{error:#}")));
+        Self { storage, kernel }
+    }
+
+    fn kernel(&self) -> &Kernel {
+        self.kernel.as_ref().unwrap()
+    }
+
+    /// A machine with a gate over these layers.
+    fn gated(&self, number: u8, layers: &[&str]) -> Machine {
+        let machine = Machine::new(number);
+        for layer in layers {
+            self.kernel().know(layer, None).unwrap();
+        }
+        self.kernel().gate(&machine.name).unwrap_or_else(|error| panic!("{error:#}"));
+        self.kernel().scope(&machine.name, &layers.iter().map(|layer| (*layer).to_owned()).collect::<Vec<_>>()).unwrap();
+        machine
+    }
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        if let Some(kernel) = self.kernel.take() {
+            let _ = kernel.down();
+        }
+        let _ = std::fs::remove_dir_all(self.storage.0.parent().unwrap());
+    }
+}
+
+#[test]
+#[ignore = "needs root"]
+fn with_nothing_on_its_way_a_frame_goes_on_untouched() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [1]);
+    lab.storage.write("lyr_a", 8192);
+    lab.storage.push("lyr_a", 8192);
+    machine.say(2);
+    assert_eq!(machine.heard(SOON), [2]);
+    assert_eq!(lab.kernel().gates().unwrap()[0].waited, 0, "none was sent through the queue");
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_frame_waits_for_what_was_written_before_it_and_for_no_more() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    lab.storage.write("lyr_a", 8192);
+    machine.say(1);
+    lab.storage.write("lyr_a", 12288);
+    machine.say(2);
+    machine.say(3);
+    lab.storage.write("lyr_a", 16384);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    lab.storage.push("lyr_a", 8191);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0], "a byte short is short");
+    lab.storage.push("lyr_a", 8192);
+    assert_eq!(machine.heard(SOON), [1]);
+    lab.storage.push("lyr_a", 12288);
+    assert_eq!(machine.heard(SOON), [2, 3], "what was written after them is none of their business");
+    let gate = &lab.kernel().gates().unwrap()[0];
+    assert_eq!((gate.waited, gate.waiting, gate.dropped), (3, 0, 0));
+}
+
+#[test]
+#[ignore = "needs root"]
+fn frames_keep_their_order_whatever_waits() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    for word in 0..200 {
+        if word % 7 == 0 {
+            lab.storage.write("lyr_a", 8192 + u64::from(word) * 512);
+        }
+        machine.say(word);
+        if word % 50 == 49 {
+            lab.storage.push("lyr_a", 8192 + u64::from(word - 40) * 512);
+        }
+    }
+    lab.storage.push("lyr_a", 8192 + 200 * 512);
+    assert_eq!(machine.heard(SOON), (0..200).collect::<Vec<_>>());
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_machine_waits_for_its_own_layers_and_not_for_a_neighbours() {
+    let lab = Lab::new();
+    let (one, other) = (lab.gated(1, &["lyr_a"]), lab.gated(2, &["lyr_b"]));
+    lab.storage.write("lyr_a", 1 << 30);
+    one.say(1);
+    other.say(2);
+    assert_eq!(other.heard(SOON), [2]);
+    assert_eq!(one.heard(SOON), [] as [u32; 0]);
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_copy_waits_for_the_frozen_layer_it_stands_on() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_frozen", "lyr_live"]);
+    lab.storage.write("lyr_frozen", 8192);
+    lab.storage.write("lyr_live", 8192);
+    machine.say(1);
+    lab.storage.push("lyr_live", 8192);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    lab.storage.push("lyr_frozen", 8192);
+    assert_eq!(machine.heard(SOON), [1]);
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_layer_nobody_spoke_of_holds_every_machine_until_someone_does() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    lab.storage.write("lyr_new", 8192);
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    assert_eq!(lab.kernel().strangers(SOON).unwrap(), ["lyr_new"]);
+    assert_eq!(lab.kernel().look().unwrap().strangers, 1);
+    lab.kernel().scope(&machine.name, &["lyr_a".to_owned(), "lyr_new".to_owned()]).unwrap();
+    lab.kernel().know("lyr_new", None).unwrap();
+    lab.kernel().know("lyr_new", None).unwrap();
+    assert_eq!(lab.kernel().look().unwrap().strangers, 0, "counted out once, however often it is said");
+    assert_eq!(machine.heard(SOON), [] as [u32; 0], "it was under this machine all along");
+    lab.storage.push("lyr_new", 8192);
+    assert_eq!(machine.heard(SOON), [1]);
+}
+
+#[test]
+#[ignore = "needs root"]
+fn what_was_on_its_way_before_we_came_counts() {
+    let lab = Lab::new();
+    let machine = Machine::new(1);
+    lab.kernel().gate(&machine.name).unwrap();
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0], "a gate without a scope lets nothing go");
+    lab.kernel().scope(&machine.name, &["lyr_old".to_owned()]).unwrap();
+    lab.kernel().know("lyr_old", Some((20480, 8192))).unwrap();
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    lab.storage.push("lyr_old", 20480);
+    assert_eq!(machine.heard(SOON), [1]);
+}
+
+#[test]
+#[ignore = "needs root"]
+fn with_our_program_gone_frames_still_wait_and_still_leave() {
+    let mut lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    drop(lab.kernel.take());
+    lab.storage.write("lyr_a", 8192);
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    lab.storage.push("lyr_a", 8192);
+    assert_eq!(machine.heard(SOON), [1]);
+    let next = Kernel::up("/sys/fs/bpf/aftersync-test".as_ref(), &lab.storage.0).unwrap();
+    assert_eq!(next.gates().unwrap()[0].waited, 1, "the next one goes on with what it finds");
+    lab.kernel = Some(next);
+}
+
+#[test]
+#[ignore = "needs root"]
+fn more_moments_than_a_layer_has_room_for_are_never_taken_for_settled_too_soon() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    for word in 0..200 {
+        lab.storage.write("lyr_a", 8192 + u64::from(word) * 4096);
+        machine.say(word);
+    }
+    for word in 0..200u32 {
+        lab.storage.push("lyr_a", 8192 + u64::from(word) * 4096);
+        std::thread::sleep(Duration::from_millis(2));
+        if word % 20 == 0 {
+            let heard = machine.heard(Duration::from_millis(5));
+            assert!(heard.iter().all(|heard| *heard <= word), "{heard:?} with only {word} in the pool");
+        }
+    }
+    machine.heard(SOON);
+    assert_eq!(lab.kernel().gates().unwrap()[0].waited, 200);
+}
+
+#[test]
+#[ignore = "needs root"]
+fn writes_that_are_not_the_machines_do_not_count() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    std::thread::scope(|scope| {
+        std::thread::Builder::new().name("virtax-chunks".to_owned()).spawn_scoped(scope, || lab.storage.write("lyr_a", 1 << 20)).unwrap();
+    });
+    let aside = lab.storage.0.parent().unwrap().join("elsewhere/lyr_a");
+    std::fs::create_dir_all(&aside).unwrap();
+    File::create(aside.join("0")).unwrap().write_all(&[1; 4096]).unwrap();
+    std::fs::write(lab.storage.0.join("lyr_a/checkpoint-0"), [1; 4096]).unwrap();
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [1]);
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_wait_ends_soon_after_the_pool_has_it() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    let mut late = Vec::new();
+    for turn in 1..=100u64 {
+        lab.storage.write("lyr_a", turn * 4096);
+        machine.say(turn as u32);
+        std::thread::sleep(Duration::from_millis(4));
+        lab.storage.push("lyr_a", turn * 4096);
+        let pushed = Instant::now();
+        machine.outside.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        machine.outside.recv(&mut [0; 4]).unwrap();
+        late.push(pushed.elapsed());
+    }
+    late.sort();
+    println!("late by {:?} (median), {:?} (most) after waits of 4 ms", late[50], late[99]);
+    assert!(late[50] < Duration::from_millis(1), "{:?}", late[50]);
+}

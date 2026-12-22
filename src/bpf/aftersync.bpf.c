@@ -1,0 +1,469 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// What a machine says waits here, in the kernel, until the pool has what the machine wrote before it said it.
+//
+//   wrote     sees the storage server write its files: a layer's log (what a machine wrote) and the server's own mark of
+//             how much of that log the pool has. Per layer it keeps both.
+//   leaving   stands at the machine's tap, before virtax. With nothing to wait for, a frame goes on untouched.
+//   aftersync a packet queue. It lets a frame go once every layer under the machine has settled what was written before
+//             the frame came.
+//   back      gives a frame that waited back to the tap, where virtax takes it as if it had just been said.
+//
+// None of it needs a program of ours to be alive: with ours dead, frames still wait for what they need, and still leave.
+#include "kernel.h"
+#include <bpf/bpf_core_read.h>
+#include <bpf/bpf_helpers.h>
+#include <bpf/bpf_tracing.h>
+
+char LICENSE[] SEC("license") = "GPL";
+
+#define READ_ONCE(x) (*(volatile typeof(x) *)&(x))
+#define WRITE_ONCE(x, value) (*(volatile typeof(x) *)&(x) = (value))
+
+#define NAME 64				/* a layer's directory, as the storage server spells it */
+#define LAYERS 16			/* unsettled layers under one machine */
+#define MARKS 32			/* must be a power of two */
+#define SEGMENT (64ULL << 20)
+#define SENT_ASIDE 0x61667473		/* the mark of a frame on its way through the queue */
+#define GIVEN_BACK 0x61667474		/* and of one that has been through it */
+#define TCX_NEXT (-1)
+#define TCX_DROP 2
+#define QUEUED 0
+#define DROPPED 1
+#define ROOM 20000			/* frames of one machine that may wait */
+#define SOONEST 50000ULL		/* ns between two looks at a frame that waits */
+#define LATEST 1000000ULL
+
+/* An epoch is the time between two frames that had to wait. A write belongs to the epoch it was made in, and a frame needs
+ * every write up to its own epoch: so what a frame needs is one number, whatever the layers under its machine become. */
+struct mark { __u64 end, epoch; };
+
+struct layer {
+	struct bpf_spin_lock lock;
+	__u32 known;			/* the program that looks after the gates has said whose it is */
+	__u64 written, durable;		/* bytes of its log: written here, and in the pool */
+	__u64 settled;			/* every write up to this epoch is in the pool */
+	__u32 first, marks;
+	struct mark mark[MARKS];
+};
+
+struct scope { __u32 layers; __u32 pad; char layer[LAYERS][NAME]; };
+
+struct frame {
+	struct sk_buff __kptr *skb;
+	struct bpf_list_node node;
+	__u64 epoch, since;
+};
+
+#define __contains(name, member) __attribute__((btf_decl_tag("contains:" #name ":" #member)))
+
+struct gate {
+	struct bpf_spin_lock lock;
+	__u32 tap;			/* its index */
+	struct bpf_list_head queue __contains(frame, node);
+	__s64 held;			/* sent to the queue and not yet back at the tap */
+	__u64 waited, dropped;
+	__u64 sum_ns, longest_ns;
+	__u64 since;			/* when the frame at the head came; 0: none waits */
+};
+
+struct host {
+	__u64 directory;		/* where the storage server keeps its layers: inode and device */
+	__u32 device;
+	__u32 strangers;		/* layers written that nobody has told us whose they are */
+	__u64 epoch;
+	__u64 blind;			/* times the pool had more than we saw written */
+};
+
+struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(max_entries, 1); __type(key, __u32); __type(value, struct host); } hosts SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 16384); __type(key, char[NAME]); __type(value, struct layer); } layers SEC(".maps");
+/* A layer as it starts, for a value too large for the stack. */
+struct blank { char bytes[sizeof(struct layer)]; };
+struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(max_entries, 1); __type(key, __u32); __type(value, struct blank); } blanks SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 4096); __type(key, __u32); __type(value, struct scope); } scopes SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 4096); __type(key, __u32); __type(value, __u32); } sides SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 4096); __type(key, __u32); __type(value, struct gate); } gates SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 1 << 16); } events SEC(".maps");
+
+extern void *bpf_obj_new_impl(__u64 local_type_id, void *meta) __ksym;
+extern void bpf_obj_drop_impl(void *kptr, void *meta) __ksym;
+extern int bpf_list_push_back_impl(struct bpf_list_head *head, struct bpf_list_node *node, void *meta, __u64 off) __ksym;
+extern struct bpf_list_node *bpf_list_pop_front(struct bpf_list_head *head) __ksym;
+extern struct bpf_list_node *bpf_list_front(struct bpf_list_head *head) __ksym;
+extern void bpf_kfree_skb(struct sk_buff *skb) __ksym;
+extern void bpf_qdisc_skb_drop(struct sk_buff *skb, struct bpf_sk_buff_ptr *to_free) __ksym;
+extern void bpf_qdisc_bstats_update(struct Qdisc *sch, const struct sk_buff *skb) __ksym;
+extern void bpf_qdisc_watchdog_schedule(struct Qdisc *sch, __u64 expire, __u64 delta_ns) __ksym;
+
+#define frame_of(n) ((struct frame *)((void *)(n) - __builtin_offsetof(struct frame, node)))
+
+static __always_inline struct host *the_host(void)
+{
+	__u32 zero = 0;
+
+	return bpf_map_lookup_elem(&hosts, &zero);
+}
+
+/* ---- What the storage server writes ---- */
+
+static __always_inline void note_written(struct layer *l, __u64 end, __u64 epoch)
+{
+	struct mark *last;
+
+	bpf_spin_lock(&l->lock);
+	if (end <= l->durable)
+		goto out;
+	if (l->durable >= l->written) {
+		/* Nothing was on its way: all that was written before this epoch is in the pool. */
+		l->settled = epoch - 1;
+		l->marks = 0;
+	}
+	if (end > l->written)
+		l->written = end;
+	last = &l->mark[(l->first + l->marks - 1) & (MARKS - 1)];
+	if (l->marks && (epoch <= last->epoch || l->marks >= MARKS)) {
+		/* The newest mark takes this write in. With no room for one more, what needs that mark waits a little longer; its
+		 * epoch stays, or what came between the two would be let go too soon. */
+		last->end = l->written;
+	} else {
+		last = &l->mark[(l->first + l->marks) & (MARKS - 1)];
+		last->end = l->written;
+		last->epoch = epoch;
+		l->marks++;
+	}
+out:
+	bpf_spin_unlock(&l->lock);
+}
+
+static __always_inline bool note_durable(struct layer *l, __u64 through)
+{
+	struct mark *m;
+	bool blind;
+	int i;
+
+	bpf_spin_lock(&l->lock);
+	/* More in the pool than we saw written: someone writes this log in a way we do not see. */
+	blind = l->written && through > l->written;
+	if (through > l->written)
+		l->written = through;
+	for (i = 0; i < MARKS; i++) {
+		m = &l->mark[l->first & (MARKS - 1)];
+		if (!l->marks || m->end > through)
+			break;
+		l->settled = m->epoch;
+		l->first++;
+		l->marks--;
+	}
+	/* Nothing was written between the last mark that settled and the next one. */
+	if (l->marks)
+		l->settled = l->mark[l->first & (MARKS - 1)].epoch - 1;
+	l->durable = through;
+	bpf_spin_unlock(&l->lock);
+	return blind;
+}
+
+static __always_inline bool begin(const char *name)
+{
+	__u32 zero = 0;
+	struct blank *blank = bpf_map_lookup_elem(&blanks, &zero);
+
+	return blank && !bpf_map_update_elem(&layers, name, blank, BPF_NOEXIST);
+}
+
+/* A layer nobody has told us of: until someone does, it may be under any machine. */
+static __always_inline struct layer *stranger(struct host *h, const char *name)
+{
+	if (begin(name)) {
+		__sync_fetch_and_add(&h->strangers, 1);
+		bpf_ringbuf_output(&events, (void *)name, NAME, 0);
+	}
+	return bpf_map_lookup_elem(&layers, name);
+}
+
+struct pushed { char magic[4]; __u32 version; __u64 tag, through; };
+
+SEC("fexit/vfs_write")
+int BPF_PROG(wrote, struct file *file, const char *buf, size_t count, long long *pos, long ret)
+{
+	char own[16] = {}, name[NAME] = {}, comm[16] = {};
+	struct dentry *entry, *directory;
+	struct host *h = the_host();
+	__u64 ordinal = 0, epoch;
+	long long end = 0;
+	struct pushed pushed;
+	struct inode *home;
+	struct layer *l;
+	int i;
+
+	if (!h || ret <= 0)
+		return 0;
+	entry = file->f_path.dentry;
+	directory = entry->d_parent;
+	home = directory->d_parent->d_inode;
+	if (!home || home->i_ino != h->directory || home->i_sb->s_dev != h->device)
+		return 0;
+	bpf_probe_read_kernel_str(own, sizeof(own), entry->d_name.name);
+	bpf_probe_read_kernel_str(name, sizeof(name), directory->d_name.name);
+	epoch = READ_ONCE(h->epoch);
+
+	if (!bpf_strncmp(own, sizeof("pushed.new"), "pushed.new")) {
+		if (bpf_probe_read_user(&pushed, sizeof(pushed), buf) || bpf_strncmp(pushed.magic, 4, "VXPU"))
+			return 0;
+		l = bpf_map_lookup_elem(&layers, name);
+		if (!l)
+			l = stranger(h, name);
+		if (l && note_durable(l, pushed.through) && READ_ONCE(l->known))
+			__sync_fetch_and_add(&h->blind, 1);
+		return 0;
+	}
+	for (i = 0; i < sizeof(own) && own[i]; i++) {
+		if (own[i] < '0' || own[i] > '9')
+			return 0;
+		ordinal = ordinal * 10 + own[i] - '0';
+	}
+	/* What these threads write came from the pool. */
+	bpf_get_current_comm(comm, sizeof(comm));
+	if (!i || !bpf_strncmp(comm, 13, "virtax-chunks"))
+		return 0;
+	l = bpf_map_lookup_elem(&layers, name);
+	if (!l)
+		l = stranger(h, name);
+	bpf_probe_read_kernel(&end, sizeof(end), pos);
+	if (l)
+		note_written(l, ordinal * SEGMENT + end, epoch);
+	return 0;
+}
+
+/* Takes a layer in: from here on it is under the machines whose scope names it, and under no other. One program does it, so
+ * that a stranger is counted out exactly once. `written` and `durable` are what its files say, for what was written before
+ * we could see it; 0 when we saw it from its first byte. */
+struct known { char layer[NAME]; __u64 written, durable; };
+
+SEC("syscall")
+int know(struct known *asked)
+{
+	struct host *h = the_host();
+	struct layer *l;
+	char name[NAME];
+	__u32 before;
+	bool ours;
+
+	if (!h)
+		return -1;
+	__builtin_memcpy(name, asked->layer, NAME);
+	ours = begin(name);
+	l = bpf_map_lookup_elem(&layers, name);
+	if (!l)
+		return -1;
+	if (asked->written) {
+		note_written(l, asked->written, READ_ONCE(h->epoch));
+		if (asked->durable > READ_ONCE(l->durable))
+			note_durable(l, asked->durable);
+	}
+	bpf_spin_lock(&l->lock);
+	before = l->known;
+	l->known = 1;
+	bpf_spin_unlock(&l->lock);
+	if (!before && !ours)
+		__sync_fetch_and_sub(&h->strangers, 1);
+	return 0;
+}
+
+/* ---- What the machine says ---- */
+
+/* Whether all that was written under this machine up to `epoch` is in the pool. */
+static __always_inline bool settled(__u32 side, __u64 epoch)
+{
+	struct host *h = the_host();
+	struct scope *s = bpf_map_lookup_elem(&scopes, &side);
+	struct layer *l;
+	__u32 i;
+
+	if (!h || !s || READ_ONCE(h->strangers))
+		return false;
+	for (i = 0; i < LAYERS && i < s->layers; i++) {
+		l = bpf_map_lookup_elem(&layers, s->layer[i]);
+		if (!l)
+			return false;
+		if (READ_ONCE(l->written) > READ_ONCE(l->durable) && READ_ONCE(l->settled) < epoch)
+			return false;
+	}
+	return true;
+}
+
+SEC("tcx/ingress")
+int leaving(struct __sk_buff *skb)
+{
+	__u32 tap = skb->ifindex, *side = bpf_map_lookup_elem(&sides, &tap);
+	struct gate *g = side ? bpf_map_lookup_elem(&gates, side) : NULL;
+
+	if (!g)
+		return TCX_DROP;
+	if (skb->mark == GIVEN_BACK) {
+		__sync_fetch_and_sub(&g->held, 1);
+		skb->mark = 0;
+		return TCX_NEXT;
+	}
+	/* One that need not wait still goes behind those that do. */
+	if (READ_ONCE(g->held) <= 0 && settled(*side, ~0ULL))
+		return TCX_NEXT;
+	__sync_fetch_and_add(&g->held, 1);
+	skb->mark = SENT_ASIDE;
+	return bpf_redirect(*side, 0);
+}
+
+SEC("tcx/ingress")
+int back(struct __sk_buff *skb)
+{
+	__u32 end = skb->ifindex, *side = bpf_map_lookup_elem(&sides, &end);
+	struct gate *g = side ? bpf_map_lookup_elem(&gates, side) : NULL;
+
+	if (!g || skb->mark != SENT_ASIDE)
+		return TCX_DROP;
+	skb->mark = GIVEN_BACK;
+	return bpf_redirect(g->tap, BPF_F_INGRESS);
+}
+
+static __always_inline unsigned int size_of(const struct sk_buff *skb)
+{
+	return ((struct qdisc_skb_cb *)skb->cb)->pkt_len;
+}
+
+SEC("struct_ops/enqueue")
+int BPF_PROG(enqueue, struct sk_buff *skb, struct Qdisc *sch, struct bpf_sk_buff_ptr *to_free)
+{
+	__u32 side = sch->dev_queue->dev->ifindex, size = size_of(skb);
+	struct gate *g = bpf_map_lookup_elem(&gates, &side);
+	struct host *h = the_host();
+	struct frame *f;
+
+	/* Only what `leaving` sent here is the machine's. */
+	if (!g || !h || skb->mark != SENT_ASIDE)
+		goto drop;
+	if (sch->q.qlen >= sch->limit)
+		goto count;
+	f = bpf_obj_new_impl(bpf_core_type_id_local(struct frame), NULL);
+	if (!f)
+		goto count;
+	/* Read after the frame came, so never less than what was written before the machine said it. */
+	f->epoch = __sync_fetch_and_add(&h->epoch, 1);
+	f->since = bpf_ktime_get_ns();
+	skb = bpf_kptr_xchg(&f->skb, skb);
+	if (skb)
+		bpf_qdisc_skb_drop(skb, to_free);
+	bpf_spin_lock(&g->lock);
+	bpf_list_push_back_impl(&g->queue, &f->node, NULL, 0);
+	bpf_spin_unlock(&g->lock);
+	sch->q.qlen++;
+	sch->qstats.backlog += size;
+	return QUEUED;
+count:
+	__sync_fetch_and_add(&g->dropped, 1);
+	__sync_fetch_and_sub(&g->held, 1);
+drop:
+	bpf_qdisc_skb_drop(skb, to_free);
+	return DROPPED;
+}
+
+SEC("struct_ops/dequeue")
+struct sk_buff *BPF_PROG(dequeue, struct Qdisc *sch)
+{
+	__u32 side = sch->dev_queue->dev->ifindex;
+	struct gate *g = bpf_map_lookup_elem(&gates, &side);
+	__u64 epoch = 0, since = 0, now, wait;
+	struct sk_buff *skb = NULL;
+	struct bpf_list_node *n;
+	struct frame *f;
+
+	if (!g)
+		return NULL;
+	bpf_spin_lock(&g->lock);
+	n = bpf_list_front(&g->queue);
+	if (n) {
+		epoch = frame_of(n)->epoch;
+		since = frame_of(n)->since;
+	}
+	bpf_spin_unlock(&g->lock);
+	WRITE_ONCE(g->since, since);
+	if (!n)
+		return NULL;
+	now = bpf_ktime_get_ns();
+	if (!settled(side, epoch)) {
+		/* Look again soon at first, and less often the longer it takes: late by an eighth of the wait at most. */
+		wait = (now - since) >> 3;
+		wait = wait < SOONEST ? SOONEST : wait > LATEST ? LATEST : wait;
+		bpf_qdisc_watchdog_schedule(sch, now + wait, 0);
+		return NULL;
+	}
+	bpf_spin_lock(&g->lock);
+	n = bpf_list_pop_front(&g->queue);
+	bpf_spin_unlock(&g->lock);
+	if (!n)
+		return NULL;
+	f = frame_of(n);
+	skb = bpf_kptr_xchg(&f->skb, skb);
+	bpf_obj_drop_impl(f, NULL);
+	if (!skb)
+		return NULL;
+	g->waited++;
+	g->sum_ns += now - since;
+	if (now - since > g->longest_ns)
+		g->longest_ns = now - since;
+	sch->q.qlen--;
+	sch->qstats.backlog -= size_of(skb);
+	bpf_qdisc_bstats_update(sch, skb);
+	return skb;
+}
+
+SEC("struct_ops/init")
+int BPF_PROG(init, struct Qdisc *sch, struct nlattr *arg, struct netlink_ext_ack *extack)
+{
+	sch->limit = ROOM;
+	return 0;
+}
+
+SEC("struct_ops/reset")
+void BPF_PROG(reset, struct Qdisc *sch)
+{
+	__u32 side = sch->dev_queue->dev->ifindex;
+	struct gate *g = bpf_map_lookup_elem(&gates, &side);
+	struct bpf_list_node *n;
+	struct sk_buff *skb;
+	struct frame *f;
+	int i;
+
+	if (!g)
+		return;
+	bpf_for(i, 0, ROOM) {
+		skb = NULL;
+		bpf_spin_lock(&g->lock);
+		n = bpf_list_pop_front(&g->queue);
+		bpf_spin_unlock(&g->lock);
+		if (!n)
+			break;
+		f = frame_of(n);
+		skb = bpf_kptr_xchg(&f->skb, skb);
+		if (skb)
+			bpf_kfree_skb(skb);
+		bpf_obj_drop_impl(f, NULL);
+		__sync_fetch_and_sub(&g->held, 1);
+	}
+	sch->q.qlen = 0;
+	sch->qstats.backlog = 0;
+	WRITE_ONCE(g->since, 0);
+}
+
+SEC("struct_ops/destroy")
+void BPF_PROG(destroy, struct Qdisc *sch)
+{
+}
+
+SEC(".struct_ops.link")
+struct Qdisc_ops aftersync = {
+	.enqueue = (void *)enqueue,
+	.dequeue = (void *)dequeue,
+	.init = (void *)init,
+	.reset = (void *)reset,
+	.destroy = (void *)destroy,
+	.id = "aftersync",
+};

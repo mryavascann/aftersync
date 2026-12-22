@@ -1,0 +1,414 @@
+//! The kernel side, held by pins: loaded once, it stays when the program that loaded it is gone, and the next one goes on
+//! with what it finds.
+use std::ffi::CString;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use anyhow::{Context, bail, ensure};
+use libbpf_rs::{MapCore, MapFlags, MapHandle, ObjectBuilder, ProgramFd, RingBufferBuilder};
+
+/// As `NAME` and `LAYERS` on the kernel side.
+const NAME: usize = 64;
+const LAYERS: usize = 16;
+const QUEUE: &str = "aftersync";
+
+static OBJECT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/aftersync.bpf.o"));
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct RawHost {
+    directory: u64,
+    device: u32,
+    strangers: u32,
+    epoch: u64,
+    blind: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct RawGate {
+    lock: u32,
+    tap: u32,
+    queue: [u64; 2],
+    held: i64,
+    waited: u64,
+    dropped: u64,
+    sum_ns: u64,
+    longest_ns: u64,
+    since: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawScope {
+    layers: u32,
+    pad: u32,
+    layer: [[u8; NAME]; LAYERS],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawKnown {
+    layer: [u8; NAME],
+    written: u64,
+    durable: u64,
+}
+
+/// The front of a layer's record; its marks are the kernel's own business.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawLayer {
+    lock: u32,
+    known: u32,
+    written: u64,
+    durable: u64,
+    settled: u64,
+}
+
+/// What the kernel side knows of one layer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayerLook {
+    pub name: String,
+    pub known: bool,
+    pub written: u64,
+    pub durable: u64,
+}
+
+/// How one machine's gate does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GateLook {
+    pub tap: String,
+    pub waiting: i64,
+    /// How long the frame at the head has waited so far.
+    pub oldest: Duration,
+    pub waited: u64,
+    pub dropped: u64,
+    pub mean: Duration,
+    pub longest: Duration,
+    pub layers: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostLook {
+    pub strangers: u32,
+    pub blind: u64,
+}
+
+pub struct Kernel {
+    pins: PathBuf,
+    hosts: MapHandle,
+    layers: MapHandle,
+    scopes: MapHandle,
+    sides: MapHandle,
+    gates: MapHandle,
+    events: MapHandle,
+    know: OwnedFd,
+    leaving: OwnedFd,
+    back: OwnedFd,
+}
+
+fn bytes<T: Copy>(value: &T) -> &[u8] {
+    // SAFETY: every `T` here is `repr(C)` without padding, read for its own length.
+    unsafe { std::slice::from_raw_parts(std::ptr::from_ref(value).cast(), size_of::<T>()) }
+}
+
+fn value<T: Copy>(from: &[u8]) -> anyhow::Result<T> {
+    ensure!(from.len() >= size_of::<T>(), "the kernel side keeps {} bytes where {} are read", from.len(), size_of::<T>());
+    // SAFETY: long enough, any bytes make a `T`, and the read asks for no alignment.
+    Ok(unsafe { std::ptr::read_unaligned(from.as_ptr().cast()) })
+}
+
+fn name(of: &str) -> anyhow::Result<[u8; NAME]> {
+    ensure!(!of.is_empty() && of.len() < NAME, "a layer's name of {} bytes: {of:?}", of.len());
+    let mut name = [0; NAME];
+    name[..of.len()].copy_from_slice(of.as_bytes());
+    Ok(name)
+}
+
+fn text(name: &[u8]) -> String {
+    String::from_utf8_lossy(name.split(|byte| *byte == 0).next().unwrap_or_default()).into_owned()
+}
+
+fn index(card: &str) -> anyhow::Result<u32> {
+    let at = format!("/sys/class/net/{card}/ifindex");
+    std::fs::read_to_string(&at).with_context(|| at.clone())?.trim().parse().with_context(|| at)
+}
+
+fn card(index: u32) -> Option<String> {
+    let mut name = [0u8; libc::IF_NAMESIZE];
+    // SAFETY: the kernel writes at most `IF_NAMESIZE` bytes, its end mark among them.
+    let found = unsafe { libc::if_indextoname(index, name.as_mut_ptr().cast()) };
+    (!found.is_null()).then(|| text(&name))
+}
+
+fn run(program: &str, arguments: &[&str]) -> anyhow::Result<()> {
+    let done = Command::new(program).args(arguments).output().with_context(|| program.to_owned())?;
+    ensure!(done.status.success(), "{program} {}: {}", arguments.join(" "), String::from_utf8_lossy(&done.stderr).trim());
+    Ok(())
+}
+
+fn pin(fd: i32, at: &Path) -> anyhow::Result<()> {
+    let path = CString::new(at.as_os_str().as_bytes())?;
+    // SAFETY: both are alive for the call.
+    match unsafe { libbpf_rs::libbpf_sys::bpf_obj_pin(fd, path.as_ptr()) } {
+        0 => Ok(()),
+        error => Err(std::io::Error::from_raw_os_error(-error)).with_context(|| format!("pin {}", at.display())),
+    }
+}
+
+impl Kernel {
+    /// Goes on with what is pinned under `pins`, or loads the kernel side and pins it there. `directory` is where the
+    /// storage server keeps its layers.
+    pub fn up(pins: &Path, directory: &Path) -> anyhow::Result<Self> {
+        if !pins.join("links/queue").exists() {
+            Self::load(pins).with_context(|| format!("load the kernel side into {}", pins.display()))?;
+        }
+        let map = |name: &str| MapHandle::from_pinned_path(pins.join("maps").join(name)).with_context(|| format!("the map {name}"));
+        let program = |name: &str| ProgramFd::fd_from_pinned_path(pins.join("programs").join(name)).with_context(|| format!("the program {name}"));
+        let kernel = Self {
+            hosts: map("hosts")?,
+            layers: map("layers")?,
+            scopes: map("scopes")?,
+            sides: map("sides")?,
+            gates: map("gates")?,
+            events: map("events")?,
+            know: program("know")?,
+            leaving: program("leaving")?,
+            back: program("back")?,
+            pins: pins.to_owned(),
+        };
+        let at = std::fs::metadata(directory).with_context(|| directory.display().to_string())?;
+        let mut host = kernel.host()?;
+        // The kernel's own number of a device: twelve bits of major, twenty of minor.
+        let device = (libc::major(at.dev()) << 20) | libc::minor(at.dev());
+        if (host.directory, host.device) != (at.ino(), device) {
+            (host.directory, host.device, host.epoch) = (at.ino(), device, host.epoch.max(1));
+            kernel.hosts.update(&0u32.to_ne_bytes(), bytes(&host), MapFlags::ANY)?;
+        }
+        Ok(kernel)
+    }
+
+    fn load(pins: &Path) -> anyhow::Result<()> {
+        let _ = std::fs::remove_dir_all(pins);
+        for part in ["maps", "programs", "links"] {
+            std::fs::create_dir_all(pins.join(part))?;
+        }
+        let mut object = ObjectBuilder::default().open_memory(OBJECT)?.load()?;
+        for mut map in object.maps_mut() {
+            let name = map.name().to_string_lossy().into_owned();
+            if name == QUEUE {
+                map.attach_struct_ops().context("register the packet queue")?.pin(pins.join("links/queue"))?;
+            } else if !name.contains('.') {
+                map.pin(pins.join("maps").join(&name))?;
+            }
+        }
+        for mut program in object.progs_mut() {
+            match program.name().to_string_lossy().as_ref() {
+                "wrote" => program.attach().context("watch the storage server's writes")?.pin(pins.join("links/wrote"))?,
+                name @ ("know" | "leaving" | "back") => program.pin(pins.join("programs").join(name))?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn host(&self) -> anyhow::Result<RawHost> {
+        value(&self.hosts.lookup(&0u32.to_ne_bytes(), MapFlags::ANY)?.context("the kernel side has no host")?)
+    }
+
+    fn stand(&self, program: &OwnedFd, card: u32, name: &str) -> anyhow::Result<()> {
+        let options = libbpf_rs::libbpf_sys::bpf_link_create_opts {
+            sz: size_of::<libbpf_rs::libbpf_sys::bpf_link_create_opts>() as _,
+            flags: libbpf_rs::libbpf_sys::BPF_F_BEFORE,
+            ..Default::default()
+        };
+        // SAFETY: the descriptor and the options are alive for the call.
+        let link = unsafe { libbpf_rs::libbpf_sys::bpf_link_create(program.as_raw_fd(), card as i32, libbpf_rs::libbpf_sys::BPF_TCX_INGRESS, &raw const options) };
+        if link < 0 {
+            return Err(std::io::Error::from_raw_os_error(-link)).with_context(|| format!("attach {name}"));
+        }
+        // SAFETY: a new descriptor that nobody else has.
+        let link = unsafe { OwnedFd::from_raw_fd(link) };
+        pin(link.as_raw_fd(), &self.pins.join("links").join(name))
+    }
+
+    /// Puts a gate at a machine's tap. Until its scope is set, everything the machine says waits.
+    pub fn gate(&self, tap: &str) -> anyhow::Result<()> {
+        let at = index(tap)?;
+        if self.sides.lookup(&at.to_ne_bytes(), MapFlags::ANY)?.is_some() {
+            return Ok(());
+        }
+        let (side, end) = (format!("as{at}"), format!("ab{at}"));
+        let _ = run("ip", &["link", "del", &side]);
+        for left in [format!("back-{at}"), format!("leaving-{at}")] {
+            let _ = std::fs::remove_file(self.pins.join("links").join(left));
+        }
+        let mtu = std::fs::read_to_string(format!("/sys/class/net/{tap}/mtu"))?;
+        run("ip", &["link", "add", &side, "mtu", mtu.trim(), "addrgenmode", "none", "type", "veth", "peer", "name", &end, "mtu", mtu.trim(), "addrgenmode", "none"])?;
+        let standing = (|| {
+            for card in [&side, &end] {
+                std::fs::write(format!("/proc/sys/net/ipv6/conf/{card}/disable_ipv6"), "1").or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error) })?;
+            }
+            let (side_at, end_at) = (index(&side)?, index(&end)?);
+            let gate = RawGate { tap: at, ..RawGate::default() };
+            self.gates.update(&side_at.to_ne_bytes(), bytes(&gate), MapFlags::ANY)?;
+            self.sides.update(&end_at.to_ne_bytes(), &side_at.to_ne_bytes(), MapFlags::ANY)?;
+            self.sides.update(&at.to_ne_bytes(), &side_at.to_ne_bytes(), MapFlags::ANY)?;
+            run("tc", &["qdisc", "replace", "dev", &side, "root", "handle", "1:", QUEUE])?;
+            run("ip", &["link", "set", &end, "up"])?;
+            run("ip", &["link", "set", &side, "up"])?;
+            self.stand(&self.back, end_at, &format!("back-{at}"))?;
+            self.stand(&self.leaving, at, &format!("leaving-{at}"))
+        })();
+        if standing.is_err() {
+            let _ = self.ungate(at);
+        }
+        standing.with_context(|| format!("a gate at {tap}"))
+    }
+
+    /// Takes the gate of the tap with this index away; what waits in it is dropped, as frames on a cut cable are.
+    pub fn ungate(&self, tap: u32) -> anyhow::Result<()> {
+        for link in [format!("leaving-{tap}"), format!("back-{tap}")] {
+            let _ = std::fs::remove_file(self.pins.join("links").join(link));
+        }
+        let _ = self.sides.delete(&tap.to_ne_bytes());
+        for (key, side) in self.pairs(&self.sides) {
+            if side == self.side_of(tap) {
+                let _ = self.sides.delete(&key.to_ne_bytes());
+            }
+        }
+        let side = self.side_of(tap);
+        let _ = run("ip", &["link", "del", &format!("as{tap}")]);
+        if let Some(side) = side {
+            let _ = self.scopes.delete(&side.to_ne_bytes());
+            let _ = self.gates.delete(&side.to_ne_bytes());
+        }
+        Ok(())
+    }
+
+    fn pairs(&self, map: &MapHandle) -> Vec<(u32, Option<u32>)> {
+        map.keys().filter_map(|key| Some((value(&key).ok()?, map.lookup(&key, MapFlags::ANY).ok()??))).map(|(key, found)| (key, value(&found).ok())).collect()
+    }
+
+    fn side_of(&self, tap: u32) -> Option<u32> {
+        self.gates.keys().find_map(|key| {
+            let gate: RawGate = value(&self.gates.lookup(&key, MapFlags::ANY).ok()??).ok()?;
+            (gate.tap == tap).then(|| value(&key).ok())?
+        })
+    }
+
+    /// The taps that have a gate, by index.
+    pub fn gated(&self) -> Vec<u32> {
+        self.gates.keys().filter_map(|key| value::<RawGate>(&self.gates.lookup(&key, MapFlags::ANY).ok()??).ok()).map(|gate| gate.tap).collect()
+    }
+
+    /// Says which layers are under the machine at this tap: what it says waits for all that is on its way in them.
+    pub fn scope(&self, tap: &str, layers: &[String]) -> anyhow::Result<()> {
+        ensure!(layers.len() <= LAYERS, "{} layers under one machine have not settled; at most {LAYERS} can be waited for", layers.len());
+        let side = self.side_of(index(tap)?).with_context(|| format!("no gate at {tap}"))?;
+        let mut scope = RawScope { layers: layers.len() as u32, pad: 0, layer: [[0; NAME]; LAYERS] };
+        for (place, layer) in scope.layer.iter_mut().zip(layers) {
+            *place = name(layer)?;
+        }
+        Ok(self.scopes.update(&side.to_ne_bytes(), bytes(&scope), MapFlags::ANY)?)
+    }
+
+    /// Takes a layer in: its machine's scope is set. `found` is what its files say was written and is in the pool, for a
+    /// layer that was there before the kernel side was.
+    pub fn know(&self, layer: &str, found: Option<(u64, u64)>) -> anyhow::Result<()> {
+        let (written, durable) = found.unwrap_or_default();
+        let mut known = RawKnown { layer: name(layer)?, written, durable };
+        let mut options = libbpf_rs::libbpf_sys::bpf_test_run_opts {
+            sz: size_of::<libbpf_rs::libbpf_sys::bpf_test_run_opts>() as _,
+            ctx_in: std::ptr::from_mut(&mut known).cast(),
+            ctx_size_in: size_of::<RawKnown>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the descriptor, the context and the options are alive for the call.
+        let done = unsafe { libbpf_rs::libbpf_sys::bpf_prog_test_run_opts(self.know.as_raw_fd(), &raw mut options) };
+        ensure!(done == 0, "the kernel side did not take the layer {layer}: {}", std::io::Error::from_raw_os_error(-done));
+        ensure!(options.retval == 0, "the kernel side has no room for the layer {layer}");
+        Ok(())
+    }
+
+    /// Forgets a layer that is under no machine any more.
+    pub fn forget(&self, layer: &str) -> anyhow::Result<()> {
+        Ok(self.layers.delete(&name(layer)?)?)
+    }
+
+    /// Layers written since the last call that nobody has said whose they are, waiting up to `wait` for the first.
+    pub fn strangers(&self, wait: Duration) -> anyhow::Result<Vec<String>> {
+        let found = std::cell::RefCell::new(Vec::new());
+        let mut ring = RingBufferBuilder::new();
+        ring.add(&self.events, |event| {
+            found.borrow_mut().push(text(event));
+            0
+        })?;
+        ring.build()?.poll(wait)?;
+        Ok(found.into_inner())
+    }
+
+    pub fn look(&self) -> anyhow::Result<HostLook> {
+        let host = self.host()?;
+        Ok(HostLook { strangers: host.strangers, blind: host.blind })
+    }
+
+    pub fn layers(&self) -> anyhow::Result<Vec<LayerLook>> {
+        let mut layers = Vec::new();
+        for key in self.layers.keys() {
+            let Some(found) = self.layers.lookup(&key, MapFlags::ANY)? else { continue };
+            let layer: RawLayer = value(&found)?;
+            layers.push(LayerLook { name: text(&key), known: layer.known != 0, written: layer.written, durable: layer.durable });
+        }
+        layers.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(layers)
+    }
+
+    pub fn gates(&self) -> anyhow::Result<Vec<GateLook>> {
+        let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: the clock the kernel side reads, written into a value of ours.
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut now) };
+        let now = now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64;
+        let mut gates = Vec::new();
+        for key in self.gates.keys() {
+            let Some(found) = self.gates.lookup(&key, MapFlags::ANY)? else { continue };
+            let gate: RawGate = value(&found)?;
+            let layers = match self.scopes.lookup(&key, MapFlags::ANY)? {
+                Some(found) => {
+                    let scope: RawScope = value(&found)?;
+                    scope.layer.iter().take(scope.layers as usize).map(|layer| text(layer)).collect()
+                }
+                None => Vec::new(),
+            };
+            gates.push(GateLook {
+                tap: card(gate.tap).unwrap_or_else(|| format!("gone, {}", gate.tap)),
+                waiting: gate.held,
+                oldest: Duration::from_nanos(if gate.since == 0 { 0 } else { now.saturating_sub(gate.since) }),
+                waited: gate.waited,
+                dropped: gate.dropped,
+                mean: Duration::from_nanos(gate.sum_ns / gate.waited.max(1)),
+                longest: Duration::from_nanos(gate.longest_ns),
+                layers,
+            });
+        }
+        gates.sort_by(|a, b| a.tap.cmp(&b.tap));
+        Ok(gates)
+    }
+
+    /// Takes everything out of the kernel: every gate, then the programs and what they kept.
+    pub fn down(self) -> anyhow::Result<()> {
+        for tap in self.gated() {
+            self.ungate(tap)?;
+        }
+        let pins = self.pins.clone();
+        drop(self);
+        match std::fs::remove_dir_all(&pins) {
+            Ok(()) => Ok(()),
+            Err(error) => bail!("{} stays: {error}", pins.display()),
+        }
+    }
+}

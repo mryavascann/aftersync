@@ -1,0 +1,29 @@
+[package]
+name = "aftersync"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-2.0-only"
+description = "Nothing leaves a virtax machine until what it wrote before is in the pool"
+publish = false
+
+[dependencies]
+anyhow = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libbpf-rs = "0.28"
+libc = "0.2"
+
+[lints.rust]
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+lto = true
+strip = true

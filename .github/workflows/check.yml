@@ -1,0 +1,14 @@
+name: check
+on: { push: { branches: [main] } }
+permissions: { contents: read }
+jobs:
+  kernel:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get -qq update && sudo apt-get -qq install -y clang libbpf-dev libelf-dev zlib1g-dev >/dev/null && uname -r && clang --version | head -1
+      - run: cargo test --no-run 2>&1 | tail -60
+      - run: sudo -E env PATH=$PATH cargo test --test kernel -- --ignored --test-threads=1 --nocapture 2>&1 | tail -150
+      - if: failure()
+        run: sudo dmesg | tail -30
