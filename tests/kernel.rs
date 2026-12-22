@@ -33,7 +33,12 @@ impl Storage {
         let segment = (end - 1) / (64 << 20);
         let within = end - segment * (64 << 20);
         std::fs::create_dir_all(self.0.join(layer)).unwrap();
-        let log = OpenOptions::new().create(true).truncate(false).write(true).open(self.0.join(layer).join(segment.to_string())).unwrap();
+        let log = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.0.join(layer).join(segment.to_string()))
+            .unwrap();
         assert_eq!(log.write_at(&[7; 512], within - 512).unwrap(), 512);
     }
 
@@ -69,14 +74,24 @@ impl Machine {
         let mut asked = [0u8; 40];
         asked[..name.len()].copy_from_slice(name.as_bytes());
         asked[16..18].copy_from_slice(&(libc::IFF_TAP as u16 | libc::IFF_NO_PI as u16).to_ne_bytes());
-        assert_eq!(unsafe { libc::ioctl(tap.as_raw_fd(), libc::TUNSETIFF, asked.as_mut_ptr()) }, 0, "{}", std::io::Error::last_os_error());
+        assert_eq!(
+            unsafe { libc::ioctl(tap.as_raw_fd(), libc::TUNSETIFF, asked.as_mut_ptr()) },
+            0,
+            "{}",
+            std::io::Error::last_os_error()
+        );
         ip(&format!("link set {name} address 02:00:00:00:01:{number:02x}"));
         // udev has its own idea of a new card's address; it speaks before we do.
         let _ = Command::new("udevadm").arg("settle").status();
         ip(&format!("addr add 10.231.{number}.1/24 dev {name}"));
         ip(&format!("link set {name} up"));
         let outside = UdpSocket::bind((format!("10.231.{number}.1"), 7000)).unwrap();
-        let mac: Vec<u8> = std::fs::read_to_string(format!("/sys/class/net/{name}/address")).unwrap().trim().split(':').map(|byte| u8::from_str_radix(byte, 16).unwrap()).collect();
+        let mac: Vec<u8> = std::fs::read_to_string(format!("/sys/class/net/{name}/address"))
+            .unwrap()
+            .trim()
+            .split(':')
+            .map(|byte| u8::from_str_radix(byte, 16).unwrap())
+            .collect();
         let mut frame = mac;
         frame.extend([2, 0, 0, 0, 0, number, 8, 0]);
         frame.extend([0x45, 0, 0, 32, 0, 0, 0, 0, 64, 17, 0, 0, 10, 231, number, 2, 10, 231, number, 1]);
@@ -139,7 +154,9 @@ impl Lab {
             self.kernel().know(layer, None).unwrap();
         }
         self.kernel().gate(&machine.name).unwrap_or_else(|error| panic!("{error:#}"));
-        self.kernel().scope(&machine.name, &layers.iter().map(|layer| (*layer).to_owned()).collect::<Vec<_>>()).unwrap();
+        self.kernel()
+            .scope(&machine.name, &layers.iter().map(|layer| (*layer).to_owned()).collect::<Vec<_>>())
+            .unwrap();
         machine
     }
 }
@@ -310,7 +327,10 @@ fn writes_that_are_not_the_machines_do_not_count() {
     let lab = Lab::new();
     let machine = lab.gated(1, &["lyr_a"]);
     std::thread::scope(|scope| {
-        std::thread::Builder::new().name("virtax-chunks".to_owned()).spawn_scoped(scope, || lab.storage.write("lyr_a", 1 << 20)).unwrap();
+        std::thread::Builder::new()
+            .name("virtax-chunks".to_owned())
+            .spawn_scoped(scope, || lab.storage.write("lyr_a", 1 << 20))
+            .unwrap();
     });
     let aside = lab.storage.0.parent().unwrap().join("elsewhere/lyr_a");
     std::fs::create_dir_all(&aside).unwrap();
@@ -349,9 +369,22 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
     let home = lab.storage.0.parent().unwrap().to_owned();
     let machine = Machine::new(1);
     let listing = home.join("listing");
-    let write = |rows: &str| std::fs::write(&listing, format!("DISK\tdsk_a\nOPEN\tworker-0\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\nlyr_image\tfrozen\tyes\t1\n{rows}")).unwrap();
+    let write = |rows: &str| {
+        std::fs::write(
+            &listing,
+            format!(
+                "DISK\tdsk_a\nOPEN\tworker-0\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\nlyr_image\tfrozen\tyes\t1\n{rows}"
+            ),
+        )
+        .unwrap()
+    };
     write("dsk_a.1\tlive\t-\t0\n");
-    let places = Places { layers: lab.storage.0.clone(), held: home.join("held.json"), taps: "astest".to_owned(), listing: vec!["cat".to_owned(), listing.display().to_string()] };
+    let places = Places {
+        layers: lab.storage.0.clone(),
+        held: home.join("held.json"),
+        taps: "astest".to_owned(),
+        listing: vec!["cat".to_owned(), listing.display().to_string()],
+    };
     let mut keeper = Keeper::new(lab.kernel.take().unwrap(), places, Home::new(&home.join("home")).unwrap()).unwrap();
 
     machine.say(1);
@@ -359,7 +392,8 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
     assert!(keeper.pass().unwrap() < IDLE, "a tap whose machine is not recorded yet");
     machine.say(2);
     assert_eq!(machine.heard(SOON), [] as [u32; 0]);
-    std::fs::write(home.join("held.json"), r#"{"mch_1": {"regions": [], "taps": ["astest1"], "volumes": ["dsk_a"]}}"#).unwrap();
+    std::fs::write(home.join("held.json"), r#"{"mch_1": {"regions": [], "taps": ["astest1"], "volumes": ["dsk_a"]}}"#)
+        .unwrap();
     assert_eq!(keeper.pass().unwrap(), IDLE);
     assert_eq!(machine.heard(SOON), [2]);
 
@@ -382,7 +416,8 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
     lab.storage.push("dsk_a%2e1", 12288);
     assert_eq!(machine.heard(SOON), [4]);
 
-    let state = || Home::new(&home.join("home")).unwrap().state().unwrap().unwrap().layers.into_iter().collect::<Vec<_>>();
+    let state =
+        || Home::new(&home.join("home")).unwrap().state().unwrap().unwrap().layers.into_iter().collect::<Vec<_>>();
     for _ in 0..100 {
         keeper.pass().unwrap();
         if state().iter().any(|(_, here)| *here == Here::Synced) {
@@ -391,6 +426,30 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(state(), [("dsk_a%2e1".to_owned(), Here::Synced), ("lyr_next".to_owned(), Here::Open)]);
+
+    // And another copy, made as virtax makes it: recorded first, then made, then written and brought to the pool.
+    lab.storage.write("lyr_next", 16384);
+    write("dsk_a.1\tfrozen\tyes\t1\nlyr_next\tfrozen\tno\t1\nlyr_last\tlive\t-\t0\n");
+    let last = push(&lab.storage.0, "lyr_last", "virtax-push-lyr_last");
+    assert!(last.recv_timeout(SOON).is_err());
+    assert!(!lab.storage.0.join("lyr_last/0").exists(), "not written before the gate knows of it");
+    keeper.pass().unwrap();
+    assert_eq!(keeper.kernel().gates().unwrap()[0].layers, Some(vec!["lyr_last".to_owned(), "lyr_next".to_owned()]));
+    assert!(last.recv_timeout(SOON).is_err());
+    assert_eq!(keeper.kernel().look().unwrap().strangers, 0, "nobody else had to wait");
+    keeper.pass().unwrap();
+    assert!(last.recv_timeout(SOON).is_err(), "the layer under it is not in the pool");
+    lab.storage.push("lyr_next", 16384);
+    keeper.pass().unwrap();
+    assert_eq!(last.recv_timeout(SOON).unwrap(), b"written");
+
+    // A disk is removed while its layer is made and brought to the pool: nobody waits for what is of no disk.
+    let removed = push(&lab.storage.0, "lyr_removed", "virtax-push-lyr_removed");
+    let gone = (0..20).find_map(|_| {
+        keeper.pass().unwrap();
+        removed.recv_timeout(Duration::from_millis(20)).ok()
+    });
+    assert_eq!(gone.unwrap(), b"written");
 
     drop(machine);
     keeper.pass().unwrap();
@@ -417,32 +476,92 @@ fn push(layers: &Path, layer: &str, name: &str) -> std::sync::mpsc::Receiver<Vec
     seen
 }
 
+fn names(of: &[&str]) -> std::collections::BTreeSet<String> {
+    of.iter().map(|name| (*name).to_owned()).collect()
+}
+
 #[test]
 #[ignore = "needs root"]
 fn a_push_waits_until_its_layer_may_go_and_nothing_else_does() {
     let layers = std::env::temp_dir().join(format!("aftersync-order-{}", std::process::id()));
     std::fs::create_dir_all(&layers).unwrap();
     let order = Order::new(&layers).unwrap();
-    let go = |names: &[&str]| order.let_go(names.iter().map(|name| (*name).to_owned()).collect()).unwrap();
+    order.meet(names(&["lyr_1", "lyr_2", "lyr_3"])).unwrap();
+    // The cluster may list a layer before it is there.
+    order.watch("lyr_2").unwrap();
 
     let upper = push(&layers, "lyr_2", "virtax-push-lyr_2");
     assert!(upper.recv_timeout(SOON).is_err(), "made just now, and nobody has said that it may go");
-    assert_eq!(go(&["lyr_1"]), 1);
-    assert_eq!(push(&layers, "lyr_2", "virtax-vhost").recv_timeout(SOON).unwrap(), b"written", "the machine reads its own disk");
+    assert_eq!(order.asking(), names(&["lyr_2"]));
+    assert_eq!(
+        push(&layers, "lyr_2", "virtax-vhost").recv_timeout(SOON).unwrap(),
+        b"written",
+        "the machine reads its own disk"
+    );
+    order.let_go(&names(&["lyr_1"])).unwrap();
     assert_eq!(push(&layers, "lyr_1", "virtax-push-lyr_1").recv_timeout(SOON).unwrap(), b"written");
     let again = push(&layers, "lyr_2", "virtax-push-lyr_2");
     assert!(upper.recv_timeout(SOON).is_err());
-    assert_eq!(go(&["lyr_1", "lyr_2"]), 0);
+    order.let_go(&names(&["lyr_2"])).unwrap();
     assert_eq!(upper.recv_timeout(SOON).unwrap(), b"written");
     assert_eq!(again.recv_timeout(SOON).unwrap(), b"written");
+    assert_eq!(push(&layers, "lyr_2", "virtax-push-lyr_2").recv_timeout(SOON).unwrap(), b"written", "once is enough");
+    assert_eq!(order.asking(), names(&[]));
+    std::fs::remove_dir_all(layers).unwrap();
+}
 
-    // One that was there before anybody asked, and is opened again: the storage server was started again.
-    go(&["lyr_1"]);
+/// The storage server was there before us, and is started again.
+#[test]
+#[ignore = "needs root"]
+fn a_push_of_a_layer_that_was_there_before_us_waits_as_well() {
+    let layers = std::env::temp_dir().join(format!("aftersync-before-{}", std::process::id()));
+    std::fs::create_dir_all(&layers).unwrap();
+    assert_eq!(push(&layers, "lyr_2", "virtax-push-lyr_2").recv_timeout(SOON).unwrap(), b"written");
+    let order = Order::new(&layers).unwrap();
     order.watch("lyr_2").unwrap();
     let after = push(&layers, "lyr_2", "virtax-push-lyr_2");
     assert!(after.recv_timeout(SOON).is_err());
-    std::fs::remove_dir_all(layers.join("lyr_1")).unwrap();
-    go(&["lyr_1", "lyr_2"]);
+    order.let_go(&names(&["lyr_gone", "lyr_2"])).unwrap();
     assert_eq!(after.recv_timeout(SOON).unwrap(), b"written");
+    std::fs::remove_dir_all(layers).unwrap();
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_new_layer_is_kept_from_the_storage_server_until_its_gate_knows_of_it() {
+    let layers = std::env::temp_dir().join(format!("aftersync-new-{}", std::process::id()));
+    std::fs::create_dir_all(&layers).unwrap();
+    let order = Order::new(&layers).unwrap();
+    let made = |layer: &str| push(&layers, layer, "virtax-orders");
+    let rings = || {
+        let mut bell = libc::pollfd { fd: order.bell(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one descriptor, open as long as the order is kept.
+        unsafe { libc::poll(&raw mut bell, 1, 0) == 1 }
+    };
+
+    assert_eq!(made("dsk_a%2e18f3").recv_timeout(SOON).unwrap(), b"written", "the cluster hears of this one later");
+    assert!(!rings());
+    let kept = made("lyr_1");
+    assert!(kept.recv_timeout(SOON).is_err());
+    assert!(rings());
+    assert_eq!(order.new_ones(), names(&["lyr_1"]));
+    std::fs::File::open(layers.join("lyr_1")).unwrap();
+    order.meet(names(&["lyr_1"])).unwrap();
+    assert_eq!(kept.recv_timeout(SOON).unwrap(), b"written");
+    assert_eq!(order.new_ones(), names(&[]));
+    std::thread::spawn({
+        let at = layers.join("lyr_1");
+        move || std::fs::File::open(at).unwrap()
+    })
+    .join()
+    .unwrap();
+
+    let began = std::time::Instant::now();
+    assert_eq!(
+        made("lyr_2").recv_timeout(Duration::from_secs(3)).unwrap(),
+        b"written",
+        "nobody says anything, and it goes on"
+    );
+    assert!(began.elapsed() > Duration::from_millis(900));
     std::fs::remove_dir_all(layers).unwrap();
 }

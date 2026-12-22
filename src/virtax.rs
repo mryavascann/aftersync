@@ -62,13 +62,18 @@ mod tests {
         let listing = "DISK\tdsk_a\nOPEN\tworker-0\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\nlyr_1\tfrozen\tyes\t4\nlyr_2\tfrozen\tno\t1\ndsk_a.18f\tlive\t-\t0\n\nDISK\tdsk_b\nOPEN\t-\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\n";
         let disks = disks(listing).unwrap();
         let layer = |name: &str, live, whole| Layer { name: name.to_owned(), live, whole };
-        assert_eq!(disks["dsk_a"], [layer("lyr_1", false, true), layer("lyr_2", false, false), layer("dsk_a.18f", true, false)]);
+        assert_eq!(
+            disks["dsk_a"],
+            [layer("lyr_1", false, true), layer("lyr_2", false, false), layer("dsk_a.18f", true, false)]
+        );
         assert!(disks["dsk_b"].is_empty());
     }
 
     #[test]
     fn a_listing_in_another_shape_is_refused_and_not_half_read() {
-        for listing in ["lyr_1\tfrozen\tyes\t4\n", "DISK\tdsk_a\nlyr_1\tmelting\tyes\t4\n", "DISK\tdsk_a\nlyr_1\tlive\n"] {
+        for listing in
+            ["lyr_1\tfrozen\tyes\t4\n", "DISK\tdsk_a\nlyr_1\tmelting\tyes\t4\n", "DISK\tdsk_a\nlyr_1\tlive\n"]
+        {
             assert!(disks(listing).is_err(), "{listing:?}");
         }
     }

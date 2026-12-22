@@ -12,7 +12,11 @@ fn main() {
         Ok("aarch64") => "arm64",
         _ => "x86",
     };
-    let triple = Command::new("cc").arg("-dumpmachine").output().map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned()).unwrap_or_default();
+    let triple = Command::new("cc")
+        .arg("-dumpmachine")
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default();
     let done = Command::new(std::env::var("CLANG").unwrap_or_else(|_| "clang".to_owned()))
         .args(["-g", "-O2", "-mcpu=v4", "-target", "bpf", "-Wall", "-Werror", "-Wno-missing-declarations"])
         .arg(format!("-D__TARGET_ARCH_{arch}"))
@@ -22,6 +26,8 @@ fn main() {
         .status();
     match done {
         Ok(status) if status.success() => {}
-        other => panic!("clang did not compile the kernel side ({other:?}); it needs clang and libbpf's headers (clang, libbpf-dev)"),
+        other => panic!(
+            "clang did not compile the kernel side ({other:?}); it needs clang and libbpf's headers (clang, libbpf-dev)"
+        ),
     }
 }

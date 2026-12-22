@@ -85,7 +85,9 @@ mod linux {
             Command::Mend => {
                 match Home::new(&flags.home)?.mend(&flags.layers, &mend::boot()?)? {
                     Mended::Nothing(why) => println!("nothing to mend: {why}"),
-                    Mended::SetAside(layers) => println!("the server died; to be read from the pool: {}", layers.join(", ")),
+                    Mended::SetAside(layers) => {
+                        println!("the server died; to be read from the pool: {}", layers.join(", "))
+                    }
                 }
                 Ok(())
             }
@@ -94,7 +96,10 @@ mod linux {
     }
 
     fn status(kernel: &Kernel) -> anyhow::Result<()> {
-        println!("{:<16}{:>8}{:>10}{:>10}{:>10}{:>10}{:>9}  WAITS FOR", "TAP", "WAITING", "OLDEST", "WAITED", "MEAN", "LONGEST", "DROPPED");
+        println!(
+            "{:<16}{:>8}{:>10}{:>10}{:>10}{:>10}{:>9}  WAITS FOR",
+            "TAP", "WAITING", "OLDEST", "WAITED", "MEAN", "LONGEST", "DROPPED"
+        );
         let layers = kernel.layers()?;
         for gate in kernel.gates()? {
             let waits = match &gate.layers {
@@ -103,7 +108,13 @@ mod linux {
                     let on_its_way: Vec<String> = layers
                         .iter()
                         .filter(|layer| names.contains(&layer.name) && layer.written > layer.durable)
-                        .map(|layer| format!("{} ({} KiB on its way)", layer.name, (layer.written - layer.durable).div_ceil(1024)))
+                        .map(|layer| {
+                            format!(
+                                "{} ({} KiB on its way)",
+                                layer.name,
+                                (layer.written - layer.durable).div_ceil(1024)
+                            )
+                        })
                         .collect();
                     if on_its_way.is_empty() { "nothing: all is in the pool".to_owned() } else { on_its_way.join(", ") }
                 }
@@ -124,7 +135,10 @@ mod linux {
             println!("{} layers are written that no disk is known to have: every machine waits", look.strangers);
         }
         if look.blind > 0 {
-            println!("the pool took more than was seen written, {} times: this virtax writes in a way this build does not see", look.blind);
+            println!(
+                "the pool took more than was seen written, {} times: this virtax writes in a way this build does not see",
+                look.blind
+            );
         }
         Ok(())
     }

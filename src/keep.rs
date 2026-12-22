@@ -93,7 +93,17 @@ impl Keeper {
         let state = State { boot: mend::boot()?, layers: home.state()?.unwrap_or_default().layers };
         home.keep(&state)?;
         let order = Order::new(&places.layers)?;
-        Ok(Self { kernel, places, disks: Disks::new(), listed: None, home, state, order, strange: BTreeSet::new(), syncing: None })
+        Ok(Self {
+            kernel,
+            places,
+            disks: Disks::new(),
+            listed: None,
+            home,
+            state,
+            order,
+            strange: BTreeSet::new(),
+            syncing: None,
+        })
     }
 
     pub fn kernel(&self) -> &Kernel {
@@ -119,17 +129,29 @@ impl Keeper {
         }
         let machines = self.machines()?;
         let strange = self.kernel.layers()?.iter().any(|layer| !layer.known);
-        let unnamed = machines.values().flat_map(|machine| &machine.volumes).any(|volume| !self.disks.contains_key(volume));
-        let scoped: BTreeMap<String, Option<Vec<String>>> = self.kernel.gates()?.into_iter().map(|gate| (gate.tap, gate.layers)).collect();
+        let unnamed =
+            machines.values().flat_map(|machine| &machine.volumes).any(|volume| !self.disks.contains_key(volume));
+        let scoped: BTreeMap<String, Option<Vec<String>>> =
+            self.kernel.gates()?.into_iter().map(|gate| (gate.tap, gate.layers)).collect();
         let old = self.listed.is_none_or(|at| at.elapsed() > LISTING_LASTS);
-        if strange || unnamed || old || scoped.values().any(Option::is_none) {
+        // What waits is asked for before the list is: what the list does not have then, no disk has.
+        let (new, asking) = (self.order.new_ones(), self.order.asking());
+        let recorded = self.recorded();
+        let fresh = strange
+            || unnamed
+            || old
+            || scoped.values().any(Option::is_none)
+            || !new.is_subset(&recorded)
+            || !asking.is_subset(&recorded);
+        if fresh {
             self.list()?;
         }
         let mut open = self.tell(&machines, &scoped)?;
         open |= self.meet()?;
-        let waiting = self.keep_order()?;
+        self.order.meet(self.recorded().into_iter().chain(new).collect())?;
+        let waiting = self.keep_order(&asking, fresh)?;
         self.settle()?;
-        Ok(if waiting > 0 {
+        Ok(if waiting {
             NOW
         } else if open {
             SOON
@@ -138,16 +160,39 @@ impl Keeper {
         })
     }
 
-    /// Lets those layers be brought to the pool that all under them is there of. Says how many others would be, and wait.
-    fn keep_order(&self) -> anyhow::Result<usize> {
-        // Read after the listing that says which layers are frozen: what is written to those does not grow any more.
-        let there: BTreeSet<String> = self.kernel.layers()?.into_iter().filter(|layer| layer.known && layer.written <= layer.durable).map(|layer| layer.name).collect();
-        // One that has no files here is not brought to the pool from here.
-        let may_go = may_go(&self.disks, |layer| there.contains(layer) || !self.places.layers.join(layer).exists());
-        for name in self.disks.values().flatten().map(|layer| files::spelled(&layer.name)).filter(|name| !may_go.contains(name)) {
-            self.order.watch(&name)?;
+    /// The names of all layers any disk has.
+    fn recorded(&self) -> BTreeSet<String> {
+        self.disks.values().flatten().map(|layer| files::spelled(&layer.name)).collect()
+    }
+
+    /// Of the layers whose pushes were `asking` before we looked at anything, lets those go on that all under them is in the
+    /// pool of. Says whether others wait.
+    fn keep_order(&self, asking: &BTreeSet<String>, fresh: bool) -> anyhow::Result<bool> {
+        if asking.is_empty() {
+            return Ok(false);
         }
-        self.order.let_go(may_go)
+        // Read after they asked: what is under them does not grow any more.
+        let there: BTreeSet<String> = self
+            .kernel
+            .layers()?
+            .into_iter()
+            .filter(|layer| layer.known && layer.written <= layer.durable)
+            .map(|layer| layer.name)
+            .collect();
+        // One that has no files here is not brought to the pool from here.
+        let mut may_go = may_go(&self.disks, |layer| there.contains(layer) || !self.places.layers.join(layer).exists());
+        if fresh {
+            let recorded = self.recorded();
+            may_go.extend(asking.iter().filter(|name| !recorded.contains(*name) && self.is_nobodys(name)).cloned());
+        }
+        self.order.let_go(asking.intersection(&may_go))?;
+        Ok(!asking.is_subset(&may_go))
+    }
+
+    /// Whether a layer that no disk has is one of a disk that is gone. The storage server names some layers itself, after
+    /// their disk, before the cluster hears of them.
+    fn is_nobodys(&self, name: &str) -> bool {
+        !name.rsplit_once("%2e").is_some_and(|(disk, _)| self.disks.keys().any(|known| files::spelled(known) == disk))
     }
 
     /// Puts frozen layers on this server's own disk whole, one after the other and without holding anybody up, so that they
@@ -161,17 +206,23 @@ impl Keeper {
             }
             state.layers.insert(name, Here::Synced);
         }
-        let listed: BTreeMap<String, &Layer> = self.disks.values().flatten().map(|layer| (files::spelled(&layer.name), layer)).collect();
+        let listed: BTreeMap<String, &Layer> =
+            self.disks.values().flatten().map(|layer| (files::spelled(&layer.name), layer)).collect();
         for (name, here) in &self.state.layers {
             let at = self.places.layers.join(name);
-            match listed.get(name) {
+            let forgotten = match listed.get(name) {
                 // One that is still to be written may not have its files yet.
-                None if !at.exists() => drop(state.layers.remove(name)),
-                Some(layer) if layer.whole && (*here == Here::Synced || !at.exists()) => drop(state.layers.remove(name)),
-                Some(layer) if !layer.live && state.layers[name] == Here::Open && self.syncing.is_none() && at.exists() => {
-                    self.syncing = Some((name.clone(), std::thread::spawn(move || mend::sync(&at))));
-                }
-                _ => {}
+                None => !at.exists(),
+                Some(layer) => layer.whole && (*here == Here::Synced || !at.exists()),
+            };
+            if forgotten {
+                state.layers.remove(name);
+            } else if state.layers[name] == Here::Open
+                && self.syncing.is_none()
+                && listed.get(name).is_some_and(|layer| !layer.live)
+                && at.exists()
+            {
+                self.syncing = Some((name.clone(), std::thread::spawn(move || mend::sync(&at))));
             }
         }
         self.note(state)
@@ -188,11 +239,17 @@ impl Keeper {
     /// Gives every gate its scope, and takes the layers in it in.
     fn tell(&mut self, machines: &Machines, scoped: &BTreeMap<String, Option<Vec<String>>>) -> anyhow::Result<bool> {
         let layers = self.kernel.layers()?;
-        let settled: BTreeSet<String> = layers.iter().filter(|layer| layer.known && layer.written <= layer.durable).map(|layer| layer.name.clone()).collect();
+        let settled: BTreeSet<String> = layers
+            .iter()
+            .filter(|layer| layer.known && layer.written <= layer.durable)
+            .map(|layer| layer.name.clone())
+            .collect();
         let known: BTreeSet<&String> = layers.iter().filter(|layer| layer.known).map(|layer| &layer.name).collect();
         let mut told = BTreeSet::new();
         for (name, machine) in machines {
-            let Some(waits) = waits_for(&machine.volumes, &self.disks, &settled) else { continue };
+            let Some(waits) = waits_for(&machine.volumes, &self.disks, &settled) else {
+                continue;
+            };
             for tap in machine.taps.iter().filter(|tap| scoped.contains_key(*tap)) {
                 if machine.volumes.is_empty() {
                     continue;
@@ -213,15 +270,23 @@ impl Keeper {
     /// Finds a place for the layers no gate has. One that no disk has may be so new that it is not recorded yet: it holds
     /// every gate until it is, or until it is gone.
     fn meet(&mut self) -> anyhow::Result<bool> {
-        let recorded: BTreeSet<String> = self.disks.values().flatten().map(|layer| files::spelled(&layer.name)).collect();
-        let known: BTreeSet<String> = self.kernel.layers()?.into_iter().filter(|layer| layer.known).map(|layer| layer.name).collect();
-        let on_its_way: BTreeSet<String> = self.disks.values().flatten().filter(|layer| !layer.whole).map(|layer| files::spelled(&layer.name)).collect();
+        let recorded = self.recorded();
+        let known: BTreeSet<String> =
+            self.kernel.layers()?.into_iter().filter(|layer| layer.known).map(|layer| layer.name).collect();
+        let on_its_way: BTreeSet<String> = self
+            .disks
+            .values()
+            .flatten()
+            .filter(|layer| !layer.whole)
+            .map(|layer| files::spelled(&layer.name))
+            .collect();
         for layer in on_its_way.difference(&known) {
             if self.places.layers.join(layer).exists() {
                 self.know(layer)?;
             }
         }
-        let waited: BTreeSet<String> = self.kernel.gates()?.into_iter().filter_map(|gate| gate.layers).flatten().collect();
+        let waited: BTreeSet<String> =
+            self.kernel.gates()?.into_iter().filter_map(|gate| gate.layers).flatten().collect();
         let strange = std::mem::take(&mut self.strange);
         for layer in self.kernel.layers()? {
             let gone = !self.places.layers.join(&layer.name).exists();
@@ -257,7 +322,9 @@ impl Keeper {
         let mut taps = BTreeMap::new();
         for card in std::fs::read_dir("/sys/class/net")? {
             let card = card?;
-            let Some(name) = card.file_name().to_str().map(str::to_owned) else { continue };
+            let Some(name) = card.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
             if name.starts_with(&self.places.taps)
                 && let Ok(index) = std::fs::read_to_string(card.path().join("ifindex"))
             {
@@ -278,12 +345,21 @@ impl Keeper {
     fn list(&mut self) -> anyhow::Result<()> {
         self.disks = self.listing()?;
         self.listed = Some(Instant::now());
+        for layer in self.disks.values().flatten().filter(|layer| !layer.whole) {
+            self.order.watch(&files::spelled(&layer.name))?;
+        }
         Ok(())
     }
 
     fn listing(&self) -> anyhow::Result<Disks> {
         let (program, arguments) = self.places.listing.split_first().context("no command to list the layers with")?;
-        let mut listing = Command::new(program).args(arguments).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().with_context(|| program.clone())?;
+        let mut listing = Command::new(program)
+            .args(arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| program.clone())?;
         let id = listing.id() as libc::pid_t;
         let (said, wrong) = (listing.stdout.take(), listing.stderr.take());
         let (ended, end) = std::sync::mpsc::channel::<()>();
@@ -307,7 +383,7 @@ impl Keeper {
 
 /// Keeps the gates until the process is told to end. The gates stay: they hold and let go without us.
 pub fn run(mut keeper: Keeper) -> anyhow::Result<()> {
-    let watch = Watch::new(&keeper.places)?;
+    let watch = Watch::new(&keeper.places, keeper.order.bell())?;
     // Asked before there is any gate: machines that run already are not stopped for as long as the answer takes.
     if let Err(error) = keeper.list() {
         eprintln!("no list of the disks' layers yet: {error:#}");
@@ -342,14 +418,15 @@ fn tell_systemd(what: &str) -> anyhow::Result<()> {
 }
 
 /// Wakes us when a card comes or goes, when the worker's record of its machines changes, and when a layer is written that
-/// nobody has told us of.
+/// nobody has told us of, and when the storage server begins to wait for us.
 struct Watch {
     cards: std::os::fd::OwnedFd,
     held: std::os::fd::OwnedFd,
+    bell: i32,
 }
 
 impl Watch {
-    fn new(places: &Places) -> anyhow::Result<Self> {
+    fn new(places: &Places, bell: i32) -> anyhow::Result<Self> {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         let owned = |fd: i32, what: &'static str| {
             if fd < 0 {
@@ -360,30 +437,46 @@ impl Watch {
         };
         // SAFETY: plain calls; the address outlives the one that reads it.
         unsafe {
-            let cards = owned(libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, libc::NETLINK_ROUTE), "hear of cards")?;
+            let cards = owned(
+                libc::socket(
+                    libc::AF_NETLINK,
+                    libc::SOCK_RAW | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
+                    libc::NETLINK_ROUTE,
+                ),
+                "hear of cards",
+            )?;
             let mut address: libc::sockaddr_nl = std::mem::zeroed();
             address.nl_family = libc::AF_NETLINK as u16;
             address.nl_groups = libc::RTMGRP_LINK as u32;
-            ensure!(libc::bind(cards.as_raw_fd(), (&raw const address).cast(), size_of::<libc::sockaddr_nl>() as u32) == 0, "hear of cards: {}", std::io::Error::last_os_error());
+            ensure!(
+                libc::bind(cards.as_raw_fd(), (&raw const address).cast(), size_of::<libc::sockaddr_nl>() as u32) == 0,
+                "hear of cards: {}",
+                std::io::Error::last_os_error()
+            );
             let held = owned(libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK), "hear of machines")?;
             let directory = places.held.parent().context("the worker's record is in no directory")?;
             std::fs::create_dir_all(directory)?;
             let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(directory.as_os_str()))?;
-            ensure!(libc::inotify_add_watch(held.as_raw_fd(), path.as_ptr(), libc::IN_MOVED_TO | libc::IN_CLOSE_WRITE) >= 0, "{}: {}", directory.display(), std::io::Error::last_os_error());
-            Ok(Self { cards, held })
+            ensure!(
+                libc::inotify_add_watch(held.as_raw_fd(), path.as_ptr(), libc::IN_MOVED_TO | libc::IN_CLOSE_WRITE) >= 0,
+                "{}: {}",
+                directory.display(),
+                std::io::Error::last_os_error()
+            );
+            Ok(Self { cards, held, bell })
         }
     }
 
     fn wait(&self, kernel: &Kernel, longest: Duration) -> anyhow::Result<()> {
         use std::os::fd::AsRawFd;
         let on = |fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        let mut fds = [on(self.cards.as_raw_fd()), on(self.held.as_raw_fd()), on(kernel.event_fd())];
+        let mut fds = [on(self.cards.as_raw_fd()), on(self.held.as_raw_fd()), on(kernel.event_fd()), on(self.bell)];
         let mut left = [0u8; 8192];
         // SAFETY: the descriptors are open, and the buffer takes what is read, which is only thrown away.
         unsafe {
             libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, longest.as_millis() as i32);
-            for fd in [&self.cards, &self.held] {
-                while libc::read(fd.as_raw_fd(), left.as_mut_ptr().cast(), left.len()) > 0 {}
+            for fd in [self.cards.as_raw_fd(), self.held.as_raw_fd(), self.bell] {
+                while libc::read(fd, left.as_mut_ptr().cast(), left.len()) > 0 {}
             }
         }
         kernel.strangers(Duration::ZERO).map(drop)
@@ -395,14 +488,23 @@ mod tests {
     use super::*;
 
     fn disk(layers: &[(&str, bool, bool)]) -> Vec<Layer> {
-        layers.iter().map(|(name, live, whole)| Layer { name: (*name).to_owned(), live: *live, whole: *whole }).collect()
+        layers
+            .iter()
+            .map(|(name, live, whole)| Layer { name: (*name).to_owned(), live: *live, whole: *whole })
+            .collect()
     }
 
     #[test]
     fn a_machine_waits_for_every_layer_of_every_disk_that_is_not_whole() {
         let disks = Disks::from([
-            ("dsk_a".to_owned(), disk(&[("lyr_image", false, true), ("lyr_frozen", false, false), ("dsk_a.1f", true, false)])),
-            ("dsk_b".to_owned(), disk(&[("lyr_frozen", false, false), ("lyr_done", false, false), ("lyr_b", true, false)])),
+            (
+                "dsk_a".to_owned(),
+                disk(&[("lyr_image", false, true), ("lyr_frozen", false, false), ("dsk_a.1f", true, false)]),
+            ),
+            (
+                "dsk_b".to_owned(),
+                disk(&[("lyr_frozen", false, false), ("lyr_done", false, false), ("lyr_b", true, false)]),
+            ),
         ]);
         let settled = BTreeSet::from(["lyr_done".to_owned(), "lyr_b".to_owned()]);
         let volumes = ["dsk_a".to_owned(), "dsk_b".to_owned()];
@@ -411,8 +513,12 @@ mod tests {
 
     #[test]
     fn a_layer_goes_to_the_pool_when_all_under_it_is_there() {
-        let chain = [("lyr_image", false, true), ("lyr_1", false, false), ("lyr_2", false, false), ("lyr_3", true, false)];
-        let disks = Disks::from([("dsk_a".to_owned(), disk(&chain)), ("dsk_b".to_owned(), disk(&[("lyr_image", false, true), ("lyr_1", false, false), ("lyr_b", true, false)]))]);
+        let chain =
+            [("lyr_image", false, true), ("lyr_1", false, false), ("lyr_2", false, false), ("lyr_3", true, false)];
+        let disks = Disks::from([
+            ("dsk_a".to_owned(), disk(&chain)),
+            ("dsk_b".to_owned(), disk(&[("lyr_image", false, true), ("lyr_1", false, false), ("lyr_b", true, false)])),
+        ]);
         let may = |done: &[&str]| may_go(&disks, |layer| done.contains(&layer)).into_iter().collect::<Vec<_>>();
         assert_eq!(may(&[]), ["lyr_1", "lyr_image"]);
         assert_eq!(may(&["lyr_2", "lyr_3"]), ["lyr_1", "lyr_image"], "the one in the middle is still on its way");

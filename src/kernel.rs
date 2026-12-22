@@ -120,7 +120,12 @@ fn bytes<T: Copy>(value: &T) -> &[u8] {
 }
 
 fn value<T: Copy>(from: &[u8]) -> anyhow::Result<T> {
-    ensure!(from.len() >= size_of::<T>(), "the kernel side keeps {} bytes where {} are read", from.len(), size_of::<T>());
+    ensure!(
+        from.len() >= size_of::<T>(),
+        "the kernel side keeps {} bytes where {} are read",
+        from.len(),
+        size_of::<T>()
+    );
     // SAFETY: long enough, any bytes make a `T`, and the read asks for no alignment.
     Ok(unsafe { std::ptr::read_unaligned(from.as_ptr().cast()) })
 }
@@ -150,7 +155,12 @@ fn card(index: u32) -> Option<String> {
 
 fn run(program: &str, arguments: &[&str]) -> anyhow::Result<()> {
     let done = Command::new(program).args(arguments).output().with_context(|| program.to_owned())?;
-    ensure!(done.status.success(), "{program} {}: {}", arguments.join(" "), String::from_utf8_lossy(&done.stderr).trim());
+    ensure!(
+        done.status.success(),
+        "{program} {}: {}",
+        arguments.join(" "),
+        String::from_utf8_lossy(&done.stderr).trim()
+    );
     Ok(())
 }
 
@@ -174,8 +184,13 @@ impl Kernel {
         if !Self::is_up(pins) {
             Self::load(pins).with_context(|| format!("load the kernel side into {}", pins.display()))?;
         }
-        let map = |name: &str| MapHandle::from_pinned_path(pins.join("maps").join(name)).with_context(|| format!("the map {name}"));
-        let program = |name: &str| Program::fd_from_pinned_path(pins.join("programs").join(name)).with_context(|| format!("the program {name}"));
+        let map = |name: &str| {
+            MapHandle::from_pinned_path(pins.join("maps").join(name)).with_context(|| format!("the map {name}"))
+        };
+        let program = |name: &str| {
+            Program::fd_from_pinned_path(pins.join("programs").join(name))
+                .with_context(|| format!("the program {name}"))
+        };
         let kernel = Self {
             hosts: map("hosts")?,
             layers: map("layers")?,
@@ -215,7 +230,9 @@ impl Kernel {
         }
         for mut program in object.progs_mut() {
             match program.name().to_string_lossy().as_ref() {
-                "wrote" => program.attach().context("watch the storage server's writes")?.pin(pins.join("links/wrote"))?,
+                "wrote" => {
+                    program.attach().context("watch the storage server's writes")?.pin(pins.join("links/wrote"))?
+                }
                 name @ ("know" | "leaving" | "back") => program.pin(pins.join("programs").join(name))?,
                 _ => {}
             }
@@ -234,7 +251,14 @@ impl Kernel {
             ..Default::default()
         };
         // SAFETY: the descriptor and the options are alive for the call.
-        let link = unsafe { libbpf_rs::libbpf_sys::bpf_link_create(program.as_raw_fd(), card as i32, libbpf_rs::libbpf_sys::BPF_TCX_INGRESS, &raw const options) };
+        let link = unsafe {
+            libbpf_rs::libbpf_sys::bpf_link_create(
+                program.as_raw_fd(),
+                card as i32,
+                libbpf_rs::libbpf_sys::BPF_TCX_INGRESS,
+                &raw const options,
+            )
+        };
         if link < 0 {
             return Err(std::io::Error::from_raw_os_error(-link)).with_context(|| format!("attach {name}"));
         }
@@ -300,7 +324,10 @@ impl Kernel {
     }
 
     fn pairs(&self, map: &MapHandle) -> Vec<(u32, Option<u32>)> {
-        map.keys().filter_map(|key| Some((value(&key).ok()?, map.lookup(&key, MapFlags::ANY).ok()??))).map(|(key, found)| (key, value(&found).ok())).collect()
+        map.keys()
+            .filter_map(|key| Some((value(&key).ok()?, map.lookup(&key, MapFlags::ANY).ok()??)))
+            .map(|(key, found)| (key, value(&found).ok()))
+            .collect()
     }
 
     fn side_of(&self, tap: u32) -> Option<u32> {
@@ -312,12 +339,20 @@ impl Kernel {
 
     /// The taps that have a gate, by index.
     pub fn gated(&self) -> Vec<u32> {
-        self.gates.keys().filter_map(|key| value::<RawGate>(&self.gates.lookup(&key, MapFlags::ANY).ok()??).ok()).map(|gate| gate.tap).collect()
+        self.gates
+            .keys()
+            .filter_map(|key| value::<RawGate>(&self.gates.lookup(&key, MapFlags::ANY).ok()??).ok())
+            .map(|gate| gate.tap)
+            .collect()
     }
 
     /// Says which layers are under the machine at this tap: what it says waits for all that is on its way in them.
     pub fn scope(&self, tap: &str, layers: &[String]) -> anyhow::Result<()> {
-        ensure!(layers.len() <= LAYERS, "{} layers under one machine have not settled; at most {LAYERS} can be waited for", layers.len());
+        ensure!(
+            layers.len() <= LAYERS,
+            "{} layers under one machine have not settled; at most {LAYERS} can be waited for",
+            layers.len()
+        );
         let side = self.side_of(index(tap)?).with_context(|| format!("no gate at {tap}"))?;
         let mut scope = RawScope { layers: layers.len() as u32, pad: 0, layer: [[0; NAME]; LAYERS] };
         for (place, layer) in scope.layer.iter_mut().zip(layers) {
@@ -339,7 +374,11 @@ impl Kernel {
         };
         // SAFETY: the descriptor, the context and the options are alive for the call.
         let done = unsafe { libbpf_rs::libbpf_sys::bpf_prog_test_run_opts(self.know.as_raw_fd(), &raw mut options) };
-        ensure!(done == 0, "the kernel side did not take the layer {layer}: {}", std::io::Error::from_raw_os_error(-done));
+        ensure!(
+            done == 0,
+            "the kernel side did not take the layer {layer}: {}",
+            std::io::Error::from_raw_os_error(-done)
+        );
         ensure!(options.retval == 0, "the kernel side has no room for the layer {layer}");
         Ok(())
     }
@@ -374,9 +413,16 @@ impl Kernel {
     pub fn layers(&self) -> anyhow::Result<Vec<LayerLook>> {
         let mut layers = Vec::new();
         for key in self.layers.keys() {
-            let Some(found) = self.layers.lookup(&key, MapFlags::ANY)? else { continue };
+            let Some(found) = self.layers.lookup(&key, MapFlags::ANY)? else {
+                continue;
+            };
             let layer: RawLayer = value(&found)?;
-            layers.push(LayerLook { name: text(&key), known: layer.known != 0, written: layer.written, durable: layer.durable });
+            layers.push(LayerLook {
+                name: text(&key),
+                known: layer.known != 0,
+                written: layer.written,
+                durable: layer.durable,
+            });
         }
         layers.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(layers)
@@ -389,7 +435,9 @@ impl Kernel {
         let now = now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64;
         let mut gates = Vec::new();
         for key in self.gates.keys() {
-            let Some(found) = self.gates.lookup(&key, MapFlags::ANY)? else { continue };
+            let Some(found) = self.gates.lookup(&key, MapFlags::ANY)? else {
+                continue;
+            };
             let gate: RawGate = value(&found)?;
             let layers = match self.scopes.lookup(&key, MapFlags::ANY)? {
                 Some(found) => {
