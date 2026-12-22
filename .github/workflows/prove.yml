@@ -9,7 +9,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: install, far: "", run: "install.py out/install.json" }
+          - { name: pause, far: "", run: "pause.py out/pause.json" }
+          - { name: order-power, far: "", run: "order.py out/order-power.json power+aftersync@300 power+aftersync@600 power+aftersync@450 power@450" }
+          - { name: order-gone, far: "", run: "order.py out/order-gone.json gone+aftersync@800 gone+aftersync@500 gone+aftersync@300 gone@800" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:

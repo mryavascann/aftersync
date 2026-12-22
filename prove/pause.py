@@ -1,0 +1,41 @@
+"""How long nobody is answered around a moment at which something is done to one of two machines, with clients at both.
+
+pause.py OUT [TIMES]: copies of the first machine's disk are taken, with plain virtax and with aftersync, and with aftersync its
+program is killed as well. Beside every such moment stands one a second and a half later, at which nothing is done."""
+import statistics as st, sys, time, traceback
+
+from node import *
+from pg import *
+from vx import RES, rec, save, vx
+
+OUT, TIMES = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 12
+
+
+def gap(answers, at):
+    """The longest that no client was answered, in ms, of what falls into the second after `at`."""
+    inside = [a for a in answers if at - .5 < a < at + 1.5]
+    return max((b - max(a, at) for a, b in zip(inside, inside[1:]) if b > at and a < at + 1), default=1.5) * 1e3
+
+
+def rounds(name, act):
+    paths = [f"/tmp/pause-{len(RES)}-{i}.tsv" for i in (0, 1)]; clients = [load(paths[0]), load(paths[1], DOOR)]; time.sleep(3); moments = []
+    for _ in range(TIMES): moments.append(time.monotonic()); act(); time.sleep(max(0, moments[-1] + 3 - time.monotonic()))
+    for c in clients: stop(c)
+    for who, path, m in zip(("the machine", "its neighbour"), paths, (M, NEIGHBOUR)):
+        answers = sorted(x[2] for x in told(path)); done, idle = [gap(answers, t) for t in moments], [gap(answers, t + 1.5) for t in moments]
+        rec(f"{name}, {who}", {what: dict(median=round(st.median(g)), worst=round(max(g)), all=[round(x) for x in sorted(g)]) for what, g in (("then", done), ("nothing done", idle))} | dict(gone=after(path, m)["gone"]))
+        q("truncate t", m)
+
+
+_, NEIGHBOUR = machine("neighbour"); DOOR = prepare(NEIGHBOUR)
+try:
+    reached(); reached(port=DOOR); copies = lambda: vx("disk", "copy", BOOT)
+    rounds("a copy, plain virtax", copies)
+    ours = Ours(True); time.sleep(2)
+    rounds("a copy, with aftersync", copies)
+    def again(): ours.kill(); ours.start()
+    rounds("our program killed and started", again)
+except Exception as e:
+    traceback.print_exc(); rec("FAILED", repr(e)[:1500])
+print(host(f"{OURS} status; tail -n 40 /tmp/aftersync.log")); save(OUT)
+sys.exit("FAILED" in RES)
