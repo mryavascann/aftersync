@@ -20,7 +20,7 @@ def ready(limit=90):
     began = time.time()
     while True:
         try:
-            ex(M, "sh", "-c", "cat > /tmp/ordered; chmod +x /tmp/ordered", inp=open("/tmp/ordered", "rb").read()); return round(time.time() - began, 1)
+            ex(M, "sh", "-c", "mkdir -p /run/o; mountpoint -q /run/o || mount -t tmpfs o /run/o; cat > /run/o/ordered; chmod +x /run/o/ordered", inp=open("/tmp/ordered", "rb").read()); return round(time.time() - began, 1)
         except Exception as e:
             if time.time() - began > limit: raise RuntimeError(f"not ready: {e!r}"[-600:])
             time.sleep(.3)
@@ -32,12 +32,12 @@ print("the disk is", DISK, ex(M, "sh", "-c", "grep -H . /sys/block/vd*/size").sp
 
 def one(number, kind, on, ms):
     ours = Ours(on); before = set(os.listdir(LAYERS))
-    writer = subprocess.Popen(["vx", "machine", "exec", M, "--no-terminal", "--", "/tmp/ordered", "write", DISK, str(number), str(RECORDS)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    writer = subprocess.Popen(["vx", "machine", "exec", M, "--no-terminal", "--", "/run/o/ordered", "write", DISK, str(number), str(RECORDS)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     time.sleep(1.5); copy = subprocess.Popen(["vx", "disk", "copy", data, "--name", f"c{number}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     while not (new := set(os.listdir(LAYERS)) - before): time.sleep(.0005)
     time.sleep(ms / 1e3); gates = ours.status() if on and ms > 100 else ""
     die(kind, ours); writer.kill(); copy.kill(); mended = come_back(kind, ours); ready()
-    missing, last, there = map(int, ex(M, "/tmp/ordered", "read", DISK, str(number), str(RECORDS), timeout=300).split())
+    missing, last, there = map(int, ex(M, "/run/o/ordered", "read", DISK, str(number), str(RECORDS), timeout=300).split())
     r = dict(first_missing=missing, last_there=last, there=there, later_without_earlier=max(0, there - missing) if missing >= 0 else 0)
     print(kind, "aftersync" if on else "plain", ms, "ms", r, sorted(new), "\n ", gates, "\n ", mended, "\n ", (copy.stdout.read() or "")[:200].strip(), "\n ", storage_said("read back from|frozen", 6), flush=True); return r
 

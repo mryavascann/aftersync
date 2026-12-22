@@ -7,10 +7,10 @@ from vx import boot, ex, vx
 
 def machine():
     disk, net = boot("docker.io/library/postgres:17-alpine"), vx("network", "create", "--name", "n")["id"]
-    return vx("machine", "create", disk, "--name", "pg", "--net", f"eth0={net}", "--memory", "512M", "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "--wait")["id"]
+    return disk, vx("machine", "create", disk, "--name", "pg", "--net", f"eth0={net}", "--memory", "512M", "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "--wait")["id"]
 
 
-M = machine()
+BOOT, M = machine()
 
 
 def ready(limit=90):

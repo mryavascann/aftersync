@@ -9,3 +9,5 @@ pub mod keep;
 pub mod kernel;
 #[cfg(target_os = "linux")]
 pub mod mend;
+#[cfg(target_os = "linux")]
+pub mod order;

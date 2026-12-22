@@ -7,13 +7,14 @@ use std::io::Write;
 use std::net::UdpSocket;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use aftersync::keep::{Keeper, Places};
+use aftersync::keep::{IDLE, Keeper, Places};
 use aftersync::kernel::Kernel;
 use aftersync::mend::{Here, Home};
+use aftersync::order::Order;
 
 const SOON: Duration = Duration::from_millis(150);
 
@@ -355,16 +356,16 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
 
     machine.say(1);
     assert_eq!(machine.heard(SOON), [1], "nobody is at the gate yet");
-    assert!(keeper.pass().unwrap(), "a tap whose machine is not recorded yet");
+    assert!(keeper.pass().unwrap() < IDLE, "a tap whose machine is not recorded yet");
     machine.say(2);
     assert_eq!(machine.heard(SOON), [] as [u32; 0]);
     std::fs::write(home.join("held.json"), r#"{"mch_1": {"regions": [], "taps": ["astest1"], "volumes": ["dsk_a"]}}"#).unwrap();
-    assert!(!keeper.pass().unwrap());
+    assert_eq!(keeper.pass().unwrap(), IDLE);
     assert_eq!(machine.heard(SOON), [2]);
 
     lab.storage.write("dsk_a%2e1", 8192);
     machine.say(3);
-    assert!(!keeper.pass().unwrap());
+    assert_eq!(keeper.pass().unwrap(), IDLE);
     assert_eq!(machine.heard(SOON), [] as [u32; 0]);
     lab.storage.push("dsk_a%2e1", 8192);
     assert_eq!(machine.heard(SOON), [3]);
@@ -373,19 +374,77 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
     lab.storage.write("dsk_a%2e1", 12288);
     lab.storage.write("lyr_next", 8192);
     machine.say(4);
-    assert!(keeper.pass().unwrap(), "no record says whose the new layer is");
+    assert!(keeper.pass().unwrap() < IDLE, "no record says whose the new layer is");
     write("dsk_a.1\tfrozen\tno\t1\nlyr_next\tlive\t-\t0\n");
-    assert!(!keeper.pass().unwrap());
+    assert_eq!(keeper.pass().unwrap(), IDLE);
     lab.storage.push("lyr_next", 8192);
     assert_eq!(machine.heard(SOON), [] as [u32; 0], "the frozen layer under it is not in the pool");
     lab.storage.push("dsk_a%2e1", 12288);
     assert_eq!(machine.heard(SOON), [4]);
 
-    let state = Home::new(&home.join("home")).unwrap().state().unwrap().unwrap();
-    assert_eq!(state.layers.into_iter().collect::<Vec<_>>(), [("dsk_a%2e1".to_owned(), Here::Synced), ("lyr_next".to_owned(), Here::Open)]);
+    let state = || Home::new(&home.join("home")).unwrap().state().unwrap().unwrap().layers.into_iter().collect::<Vec<_>>();
+    for _ in 0..100 {
+        keeper.pass().unwrap();
+        if state().iter().any(|(_, here)| *here == Here::Synced) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(state(), [("dsk_a%2e1".to_owned(), Here::Synced), ("lyr_next".to_owned(), Here::Open)]);
 
     drop(machine);
     keeper.pass().unwrap();
     assert!(keeper.kernel().gated().is_empty(), "the gate goes with its tap");
     lab.kernel = Some(keeper.into_kernel());
+}
+
+/// A storage server's thread that brings a layer to the pool, as far as the kernel sees: it makes the layer as virtax does,
+/// then reads what it is to bring.
+fn push(layers: &Path, layer: &str, name: &str) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (at, (read, seen)) = (layers.join(layer), std::sync::mpsc::channel());
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            if !at.exists() {
+                std::fs::create_dir_all(&at).unwrap();
+                std::fs::write(at.join("layer"), "record").unwrap();
+                std::fs::File::open(&at).unwrap().sync_all().unwrap();
+                std::fs::write(at.join("0"), "written").unwrap();
+            }
+            let _ = read.send(std::fs::read(at.join("0")).unwrap());
+        })
+        .unwrap();
+    seen
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_push_waits_until_its_layer_may_go_and_nothing_else_does() {
+    let layers = std::env::temp_dir().join(format!("aftersync-order-{}", std::process::id()));
+    std::fs::create_dir_all(&layers).unwrap();
+    let order = Order::new(&layers).unwrap();
+    let go = |names: &[&str]| order.let_go(names.iter().map(|name| (*name).to_owned()).collect()).unwrap();
+
+    let upper = push(&layers, "lyr_2", "virtax-push-lyr_2");
+    assert!(upper.recv_timeout(SOON).is_err(), "made just now, and nobody has said that it may go");
+    assert_eq!(go(&["lyr_1"]), 1);
+    assert_eq!(push(&layers, "lyr_2", "virtax-vhost").recv_timeout(SOON).unwrap(), b"written", "the machine reads its own disk");
+    assert_eq!(push(&layers, "lyr_1", "virtax-push-lyr_1").recv_timeout(SOON).unwrap(), b"written");
+    let again = push(&layers, "lyr_2", "virtax-push-lyr_2");
+    assert!(upper.recv_timeout(SOON).is_err());
+    assert_eq!(go(&["lyr_1", "lyr_2"]), 0);
+    assert_eq!(upper.recv_timeout(SOON).unwrap(), b"written");
+    assert_eq!(again.recv_timeout(SOON).unwrap(), b"written");
+
+    // Files that were opened before there was any reason to ask are asked about as well once there is one.
+    let open = std::fs::File::open(layers.join("lyr_2/0")).unwrap();
+    go(&["lyr_1"]);
+    order.watch("lyr_2").unwrap();
+    let (read, seen) = std::sync::mpsc::channel();
+    std::thread::Builder::new().name("virtax-push-lyr".to_owned()).spawn(move || read.send(std::io::read_to_string(open).unwrap())).unwrap();
+    assert!(seen.recv_timeout(SOON).is_err());
+    std::fs::remove_dir_all(layers.join("lyr_1")).unwrap();
+    go(&["lyr_1", "lyr_2"]);
+    assert_eq!(seen.recv_timeout(SOON).unwrap(), "written");
+    std::fs::remove_dir_all(layers).unwrap();
 }
