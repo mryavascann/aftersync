@@ -1,0 +1,86 @@
+"""Programs people run, as they come, in a machine each: how long an upload to Nextcloud and a new issue in Gitea take, and
+whether what they said is stored is there after the server died.
+
+apps.py OUT [WORKER]: WORKER is virtax's worker with the change flush-waits.py makes, to compare with: there every flush waits
+for the pool."""
+import json, os, statistics as st, subprocess, sys, time, traceback
+
+from node import *
+from vx import RES, boot, ex, rec, save, vx
+
+OUT, WAITS = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None
+FAR, HOST, BIN = os.environ.get("FAR"), os.environ["VIRTAX_API"], "/usr/local/bin/virtax-worker"
+OUTSIDE = ["ip", "netns", "exec", "clients", sys.executable, "prove/ask.py"]
+APPS = {"nextcloud": ("docker.io/library/nextcloud:latest", 80, "1G", ["SQLITE_DATABASE=nc", "NEXTCLOUD_ADMIN_USER=lab", "NEXTCLOUD_ADMIN_PASSWORD=lab-only-1", f"NEXTCLOUD_TRUSTED_DOMAINS={HOST}"]),
+        "gitea": ("docker.io/gitea/gitea:latest", 3000, "512M", ["GITEA__security__INSTALL_LOCK=true"])}
+M, PORT, NEXT = {}, {}, {a: 1 for a in APPS}
+
+
+def until(act, limit=240):
+    began = time.time()
+    while True:
+        try: return act()
+        except Exception as e:
+            if time.time() - began > limit: raise RuntimeError(f"not after {limit} s: {e!r}"[-700:])
+            time.sleep(1)
+
+
+def ask(app, path, *rest, timeout=150):
+    r = subprocess.run([*OUTSIDE, app, HOST, PORT[app], path, *map(str, rest)], capture_output=True, text=True, timeout=timeout)
+    if r.returncode: raise RuntimeError(f"{app}: {r.stderr[-500:]}")
+    return r.stdout
+
+
+def begin(app):
+    image, port, memory, env = APPS[app]; disk, net = boot(image, app), vx("network", "create", "--name", f"n-{app}")["id"]
+    M[app] = vx("machine", "create", disk, "--name", app, "--net", f"eth0={net}", "--memory", memory, *[x for e in env for x in ("--env", e)], "--wait")["id"]
+    PORT[app] = str(vx("port", "allocate", "ports", "tcp", "--to", f"{M[app]}:eth0:{port}")["port"])
+
+
+def first(app):
+    """The program has set itself up, and stores a first thing."""
+    if app == "gitea":
+        until(lambda: ex(M[app], "su", "git", "-c", "gitea admin user create --admin --username lab --password lab-only-1 --email lab@example.com --must-change-password=false --config /data/gitea/conf/app.ini"))
+        make = "import sys,urllib.request,base64; urllib.request.urlopen(urllib.request.Request(sys.argv[1]+'/api/v1/user/repos', b'{\"name\":\"r\",\"auto_init\":true}', {'Content-Type':'application/json','Authorization':'Basic '+base64.b64encode(b'lab:lab-only-1').decode()}), timeout=20)"
+        until(lambda: subprocess.run(["ip", "netns", "exec", "clients", sys.executable, "-c", make, f"http://{HOST}:{PORT[app]}"], check=True, capture_output=True))
+    until(lambda: ask(app, "/tmp/first.tsv", 0, 1)); ex(M[app], "sync")
+
+
+def times(app, count=25):
+    path = f"/tmp/{app}-{time.monotonic():.0f}.tsv"; ask(app, path, NEXT[app], count + 3); NEXT[app] += count + 3
+    took = sorted(float(l.split("\t")[2]) * 1e3 for l in list(open(path))[3:]); return dict(median_ms=round(st.median(took), 1), p90_ms=round(took[int(len(took) * .9)], 1))
+
+
+def wear(which):
+    host(f"systemctl stop {UNITS}"); must(f"install -m 755 {which} {BIN}"); must(f"systemctl start {UNITS}")
+    for app in APPS: until(lambda: ask(app, "/tmp/first.tsv", 10_000 + int(time.time()) % 100_000, 1))
+
+
+def cut(app, on):
+    """The server and its disk go while files are being stored."""
+    ours = Ours(on); path = f"/tmp/cut-{app}-{int(on)}.tsv"; p = subprocess.Popen([*OUTSIDE, app, HOST, PORT[app], path, str(NEXT[app]), "0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    time.sleep(12); die("gone", ours); p.kill(); NEXT[app] += 5000; come_back("gone", ours)
+    r = json.loads(until(lambda: ask(app, path, "check"))); return dict(told=r["told"], gone=len(r["gone"]), which=r["gone"][:12])
+
+
+try:
+    for app in APPS: begin(app)
+    for app in APPS: first(app)
+    print("both are set up"); time.sleep(10)
+    if FAR: print(host(f"bash prove/far.sh {FAR}"))
+    for turn in (1, 2):
+        for app in APPS: rec(f"{app}, plain virtax, {turn}", times(app))
+        ours = Ours(True)
+        for app in APPS: rec(f"{app}, with aftersync, {turn}", times(app))
+        print(ours.status()); ours.reboot()
+    if WAITS:
+        host(f"cp -p {BIN} /tmp/worker-plain"); wear(WAITS)
+        for turn in (1, 2):
+            for app in APPS: rec(f"{app}, every flush waits, {turn}", times(app))
+        wear("/tmp/worker-plain")
+    for on in (False, True):
+        for app in APPS: rec(f"{app}, the server and its disk gone, {'with aftersync' if on else 'plain virtax'}", cut(app, on))
+except Exception as e:
+    traceback.print_exc(); rec("FAILED", repr(e)[:1500]); print(host(f"{OURS} status; tail -n 30 /tmp/aftersync.log; vx machine list; " + "; ".join(f"timeout 5 vx machine logs {m} | tail -25" for m in M.values())))
+save(OUT)
+sys.exit("FAILED" in RES)

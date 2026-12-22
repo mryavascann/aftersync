@@ -1,17 +1,16 @@
 name: prove
 on: { push: { branches: [main], paths: [".github/workflows/prove.yml"] } }
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 jobs:
   prove:
     runs-on: ubuntu-26.04
-    timeout-minutes: 14
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: pause, far: "", run: "pause.py out/pause.json" }
-          - { name: order-power, far: "", run: "order.py out/order-power.json power+aftersync@300 power+aftersync@600 power+aftersync@450 power@450" }
-          - { name: order-gone, far: "", run: "order.py out/order-gone.json gone+aftersync@800 gone+aftersync@500 gone+aftersync@300 gone@800" }
+          - { name: apps-near, far: "", run: "apps.py out/apps-near.json /tmp/waits/virtax-worker" }
+          - { name: apps-far, far: 5, run: "apps.py out/apps-far.json /tmp/waits/virtax-worker" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:
@@ -25,6 +24,9 @@ jobs:
         run: |
           [ -z "${{ matrix.far }}" ] || { sudo bash prove/far.sh make; export POOL_FILE=/var/lib/virtax-pool/pool.img; }
           WAN=1 bash prove/node.sh
+      - if: contains(matrix.run, '/tmp/waits')
+        run: gh run download 51169918727 -n worker-flush-waits -D /tmp/waits && ls -la /tmp/waits
+        env: { GH_TOKEN: "${{ github.token }}" }
       - name: cut
         run: mkdir -p out && sudo env FAR=${{ matrix.far }} PATH=$PATH VIRTAX_API=$VIRTAX_API VIRTAX_API_KEY=$VIRTAX_API_KEY PYTHONPATH=prove python3 prove/${{ matrix.run }}
       - if: always()
