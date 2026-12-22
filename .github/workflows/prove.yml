@@ -9,9 +9,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: again, far: "", run: "again.py out/again.json 40 copies" }
-          - { name: pause, far: "", run: "pause.py out/pause.json" }
-          - { name: pause-2, far: "", run: "pause.py out/pause-2.json" }
+          - { name: pause, far: "", run: "pause.py out/pause.json 16" }
+          - { name: pause-2, far: "", run: "pause.py out/pause-2.json 16" }
+          - { name: restarts, far: "", run: "pause.py out/restarts.json 6 restarts" }
+          - { name: order-1, far: "", run: "order.py out/order-1.json gone@600 gone+aftersync@600 gone@200 gone+aftersync@200" }
+          - { name: order-2, far: "", run: "order.py out/order-2.json gone+aftersync@400 gone@400 gone+aftersync@600 gone@600" }
           - { name: apps-near, far: "", run: "apps.py out/apps-near.json /tmp/waits/virtax-worker" }
           - { name: apps-far, far: 5, run: "apps.py out/apps-far.json /tmp/waits/virtax-worker" }
     name: ${{ matrix.name }}

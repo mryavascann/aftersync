@@ -62,7 +62,7 @@ def power_off():
 
 
 def kill_all():
-    host(f"for u in {UNITS}; do systemctl kill -s KILL $u; done; pkill -9 -f '[v]irtax-vmm'; systemctl stop {UNITS}; pkill -9 -f '[v]irtax-(vmm|worker|control|ingress)'; true")
+    host(f"for u in {UNITS}; do systemctl kill -s KILL $u; done; pkill -9 virtax-vmm; systemctl stop {UNITS}; pkill -9 '^virtax-(vmm|worker|control|ingress)'; true")
 
 
 def die(kind, ours):

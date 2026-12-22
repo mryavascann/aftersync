@@ -16,7 +16,9 @@ def vx(*a, inp=None, check=True, js=True, timeout=60):
 
 def ex(m, *cmd, inp=None, check=True, timeout=120):
     a = ["vx", "machine", "exec", m, "--no-terminal"] + (["--input"] if inp is not None else []) + ["--", *map(str, cmd)]
-    r = subprocess.run(a, input=inp, capture_output=True, timeout=timeout)
+    try: r = subprocess.run(a, input=inp, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:     # what had it said by then?
+        print(f"exec {cmd} hangs after {len(e.stdout or b'')} bytes, {len(e.stderr or b'')} of errors: {(e.stdout or b'')[-80:]} {(e.stderr or b'')[-300:]}", flush=True); raise
     if check and r.returncode:
         raise RuntimeError(f"exec {cmd} -> {r.returncode}: {r.stderr.decode()[-600:]}")
     return r.stdout.decode()
