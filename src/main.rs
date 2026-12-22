@@ -1,1 +1,115 @@
-fn main() {}
+#[cfg(target_os = "linux")]
+fn main() -> anyhow::Result<()> {
+    linux::main()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("aftersync runs where virtax runs: on Linux, from kernel 6.17");
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::path::PathBuf;
+
+    use aftersync::keep::{self, Keeper, Places};
+    use aftersync::kernel::Kernel;
+    use clap::{Parser, Subcommand};
+
+    /// Nothing leaves a virtax machine until what it wrote before is in the pool
+    #[derive(Parser)]
+    #[command(version)]
+    struct Flags {
+        /// Where the storage server keeps its layers
+        #[arg(long, global = true, default_value = "/var/lib/virtax/storage/layers")]
+        layers: PathBuf,
+        /// The worker's record of its machines
+        #[arg(long, global = true, default_value = "/var/lib/virtax/worker/held.json")]
+        held: PathBuf,
+        /// What the names of the machines' taps begin with
+        #[arg(long, global = true, default_value = "virtax-x")]
+        taps: String,
+        /// The command that lists every disk's layers
+        #[arg(long, global = true, default_value = "virtax-control layers")]
+        listing: String,
+        /// Where the kernel side is kept
+        #[arg(long, global = true, default_value = "/sys/fs/bpf/aftersync")]
+        pins: PathBuf,
+        #[command(subcommand)]
+        command: Command,
+    }
+
+    #[derive(Subcommand)]
+    enum Command {
+        /// Keep a gate at every machine's tap; the gates stay when this ends
+        Run,
+        /// Show what waits, and what it waits for
+        Status,
+        /// Take every gate away; what machines say leaves at once again
+        Off,
+    }
+
+    pub fn main() -> anyhow::Result<()> {
+        let flags = Flags::parse();
+        let kernel = || Kernel::up(&flags.pins, &flags.layers);
+        match flags.command {
+            Command::Run => {
+                std::fs::create_dir_all(&flags.layers)?;
+                let places = Places {
+                    layers: flags.layers.clone(),
+                    held: flags.held,
+                    taps: flags.taps,
+                    listing: flags.listing.split_whitespace().map(str::to_owned).collect(),
+                };
+                keep::run(Keeper::new(kernel()?, places))
+            }
+            Command::Status => {
+                if !Kernel::is_up(&flags.pins) {
+                    println!("off: what machines say leaves at once");
+                    return Ok(());
+                }
+                status(&kernel()?)
+            }
+            Command::Off => match Kernel::is_up(&flags.pins) {
+                true => kernel()?.down(),
+                false => Ok(()),
+            },
+        }
+    }
+
+    fn status(kernel: &Kernel) -> anyhow::Result<()> {
+        println!("{:<16}{:>8}{:>10}{:>10}{:>10}{:>10}{:>9}  WAITS FOR", "TAP", "WAITING", "OLDEST", "WAITED", "MEAN", "LONGEST", "DROPPED");
+        let layers = kernel.layers()?;
+        for gate in kernel.gates()? {
+            let waits = match &gate.layers {
+                None => "not told yet: nothing leaves".to_owned(),
+                Some(names) => {
+                    let on_its_way: Vec<String> = layers
+                        .iter()
+                        .filter(|layer| names.contains(&layer.name) && layer.written > layer.durable)
+                        .map(|layer| format!("{} ({} KiB on its way)", layer.name, (layer.written - layer.durable).div_ceil(1024)))
+                        .collect();
+                    if on_its_way.is_empty() { "nothing: all is in the pool".to_owned() } else { on_its_way.join(", ") }
+                }
+            };
+            println!(
+                "{:<16}{:>8}{:>10}{:>10}{:>10}{:>10}{:>9}  {waits}",
+                gate.tap,
+                gate.waiting,
+                format!("{:.1?}", gate.oldest),
+                gate.waited,
+                format!("{:.1?}", gate.mean),
+                format!("{:.1?}", gate.longest),
+                gate.dropped
+            );
+        }
+        let look = kernel.look()?;
+        if look.strangers > 0 {
+            println!("{} layers are written that no disk is known to have: every machine waits", look.strangers);
+        }
+        if look.blind > 0 {
+            println!("the pool took more than was seen written, {} times: this virtax writes in a way this build does not see", look.blind);
+        }
+        Ok(())
+    }
+}

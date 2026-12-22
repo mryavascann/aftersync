@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use aftersync::keep::{Keeper, Places};
 use aftersync::kernel::Kernel;
 
 const SOON: Duration = Duration::from_millis(150);
@@ -336,4 +337,51 @@ fn a_wait_ends_soon_after_the_pool_has_it() {
     late.sort();
     println!("late by {:?} (median), {:?} (most) after waits of 4 ms", late[50], late[99]);
     assert!(late[50] < Duration::from_millis(1), "{:?}", late[50]);
+}
+
+/// The whole keeper over records of our own making.
+#[test]
+#[ignore = "needs root"]
+fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
+    let mut lab = Lab::new();
+    let home = lab.storage.0.parent().unwrap().to_owned();
+    let machine = Machine::new(1);
+    let listing = home.join("listing");
+    let write = |rows: &str| std::fs::write(&listing, format!("DISK\tdsk_a\nOPEN\tworker-0\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\nlyr_image\tfrozen\tyes\t1\n{rows}")).unwrap();
+    write("dsk_a.1\tlive\t-\t0\n");
+    let places = Places { layers: lab.storage.0.clone(), held: home.join("held.json"), taps: "astest".to_owned(), listing: vec!["cat".to_owned(), listing.display().to_string()] };
+    let mut keeper = Keeper::new(lab.kernel.take().unwrap(), places);
+
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [1], "nobody is at the gate yet");
+    assert!(keeper.pass().unwrap(), "a tap whose machine is not recorded yet");
+    machine.say(2);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    std::fs::write(home.join("held.json"), r#"{"mch_1": {"regions": [], "taps": ["astest1"], "volumes": ["dsk_a"]}}"#).unwrap();
+    assert!(!keeper.pass().unwrap());
+    assert_eq!(machine.heard(SOON), [2]);
+
+    lab.storage.write("dsk_a%2e1", 8192);
+    machine.say(3);
+    assert!(!keeper.pass().unwrap());
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    lab.storage.push("dsk_a%2e1", 8192);
+    assert_eq!(machine.heard(SOON), [3]);
+
+    // A copy of the disk is taken: the layer that was live is frozen with something on its way, and a new one is live.
+    lab.storage.write("dsk_a%2e1", 12288);
+    lab.storage.write("lyr_next", 8192);
+    machine.say(4);
+    assert!(keeper.pass().unwrap(), "no record says whose the new layer is");
+    write("dsk_a.1\tfrozen\tno\t1\nlyr_next\tlive\t-\t0\n");
+    assert!(!keeper.pass().unwrap());
+    lab.storage.push("lyr_next", 8192);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0], "the frozen layer under it is not in the pool");
+    lab.storage.push("dsk_a%2e1", 12288);
+    assert_eq!(machine.heard(SOON), [4]);
+
+    drop(machine);
+    keeper.pass().unwrap();
+    assert!(keeper.kernel().gated().is_empty(), "the gate goes with its tap");
+    lab.kernel = Some(keeper.into_kernel());
 }

@@ -24,6 +24,7 @@ char LICENSE[] SEC("license") = "GPL";
 #define LAYERS 16			/* unsettled layers under one machine */
 #define MARKS 32			/* must be a power of two */
 #define SEGMENT (64ULL << 20)
+#define BLOCK 4096
 #define SENT_ASIDE 0x61667473		/* the mark of a frame on its way through the queue */
 #define GIVEN_BACK 0x61667474		/* and of one that has been through it */
 #define TCX_NEXT (-1)
@@ -142,8 +143,9 @@ static __always_inline bool note_durable(struct layer *l, __u64 through)
 	int i;
 
 	bpf_spin_lock(&l->lock);
-	/* More in the pool than we saw written: someone writes this log in a way we do not see. */
-	blind = l->written && through > l->written;
+	/* A log that is opened again goes on in its next file. More than that in the pool than we saw written: someone writes
+	 * it in a way we do not see. */
+	blind = l->written && through > l->written + SEGMENT + BLOCK;
 	if (through > l->written)
 		l->written = through;
 	for (i = 0; i < MARKS; i++) {

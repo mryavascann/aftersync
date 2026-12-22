@@ -1,7 +1,7 @@
 //! The kernel side, held by pins: loaded once, it stays when the program that loaded it is gone, and the next one goes on
 //! with what it finds.
 use std::ffi::CString;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -91,7 +91,8 @@ pub struct GateLook {
     pub dropped: u64,
     pub mean: Duration,
     pub longest: Duration,
-    pub layers: Vec<String>,
+    /// The layers it waits for; none until it has been told, and then it lets nothing go.
+    pub layers: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,10 +164,14 @@ fn pin(fd: i32, at: &Path) -> anyhow::Result<()> {
 }
 
 impl Kernel {
+    pub fn is_up(pins: &Path) -> bool {
+        pins.join("links/queue").exists()
+    }
+
     /// Goes on with what is pinned under `pins`, or loads the kernel side and pins it there. `directory` is where the
     /// storage server keeps its layers.
     pub fn up(pins: &Path, directory: &Path) -> anyhow::Result<Self> {
-        if !pins.join("links/queue").exists() {
+        if !Self::is_up(pins) {
             Self::load(pins).with_context(|| format!("load the kernel side into {}", pins.display()))?;
         }
         let map = |name: &str| MapHandle::from_pinned_path(pins.join("maps").join(name)).with_context(|| format!("the map {name}"));
@@ -344,6 +349,11 @@ impl Kernel {
         Ok(self.layers.delete(&name(layer)?)?)
     }
 
+    /// Readable when there are strangers to be read.
+    pub fn event_fd(&self) -> i32 {
+        self.events.as_fd().as_raw_fd()
+    }
+
     /// Layers written since the last call that nobody has said whose they are, waiting up to `wait` for the first.
     pub fn strangers(&self, wait: Duration) -> anyhow::Result<Vec<String>> {
         let found = std::cell::RefCell::new(Vec::new());
@@ -384,9 +394,9 @@ impl Kernel {
             let layers = match self.scopes.lookup(&key, MapFlags::ANY)? {
                 Some(found) => {
                     let scope: RawScope = value(&found)?;
-                    scope.layer.iter().take(scope.layers as usize).map(|layer| text(layer)).collect()
+                    Some(scope.layer.iter().take(scope.layers as usize).map(|layer| text(layer)).collect())
                 }
-                None => Vec::new(),
+                None => None,
             };
             gates.push(GateLook {
                 tap: card(gate.tap).unwrap_or_else(|| format!("gone, {}", gate.tap)),
