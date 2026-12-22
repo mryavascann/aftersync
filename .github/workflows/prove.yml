@@ -1,0 +1,31 @@
+name: prove
+on: { push: { branches: [main], paths: [".github/workflows/prove.yml"] } }
+permissions: { contents: read }
+jobs:
+  prove:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: near, far: "", rounds: "gone+aftersyncx2 power+aftersyncx2 copy+aftersyncx3 service+aftersyncx1" }
+          - { name: far, far: 20, rounds: "copyx1 gone+aftersyncx2 copy+aftersyncx3" }
+    name: ${{ matrix.name }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v7
+      - name: build
+        run: |
+          sudo apt-get -qq update && sudo apt-get -qq install -y clang libbpf-dev libelf-dev zlib1g-dev >/dev/null
+          cargo build --release 2>&1 | tail -3
+          sudo pip install -q --break-system-packages --root-user-action=ignore 'psycopg[binary]'
+      - name: node
+        run: |
+          [ -z "${{ matrix.far }}" ] || { sudo bash prove/far.sh make; export POOL_FILE=/var/lib/virtax-pool/pool.img; }
+          WAN=1 bash prove/node.sh
+      - name: cut
+        run: mkdir -p out && sudo env FAR=${{ matrix.far }} PATH=$PATH VIRTAX_API=$VIRTAX_API VIRTAX_API_KEY=$VIRTAX_API_KEY PYTHONPATH=prove python3 prove/cut.py out/${{ matrix.name }}.json ${{ matrix.rounds }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "${{ matrix.name }}", path: out, if-no-files-found: ignore }

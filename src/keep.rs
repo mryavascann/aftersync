@@ -109,9 +109,9 @@ impl Keeper {
         for (name, here) in &self.state.layers {
             let at = self.places.layers.join(name);
             match listed.get(name) {
-                _ if !at.exists() => drop(state.layers.remove(name)),
+                None if !at.exists() => drop(state.layers.remove(name)),
                 Some(layer) if layer.whole => drop(state.layers.remove(name)),
-                Some(layer) if !layer.live && *here == Here::Open => {
+                Some(layer) if !layer.live && *here == Here::Open && at.exists() => {
                     mend::sync(&at)?;
                     state.layers.insert(name.clone(), Here::Synced);
                 }
@@ -179,7 +179,7 @@ impl Keeper {
     /// Takes a layer in. That it is open is on the disk before anything that hangs on it is said.
     fn know(&mut self, layer: &str) -> anyhow::Result<()> {
         let at = self.places.layers.join(layer);
-        if at.exists() && !self.state.layers.contains_key(layer) {
+        if !self.state.layers.contains_key(layer) {
             let mut state = self.state.clone();
             state.layers.insert(layer.to_owned(), Here::Open);
             self.note(state)?;
