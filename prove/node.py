@@ -81,3 +81,10 @@ def come_back(kind, ours):
 def storage_said(what, last=5):
     lines = host(f"journalctl -u virtax-storage -n 200 --no-pager -o cat | grep -E '{what}' | tail -{last} | cut -c1-420")
     return re.sub(r"\x1b\[[0-9;]*m", "", lines)
+
+
+def standing():
+    """Where every thread of the storage server, the worker and ours stands."""
+    print(host("""for p in $(pgrep -f 'virtax-worker|virtax-vmm|aftersync run'); do echo "== $p $(tr '\\0' ' ' </proc/$p/cmdline | cut -c1-90)";
+      for t in /proc/$p/task/*; do w=$(cat $t/wchan); s=$(awk '/^State/{print $2}' $t/status); case "$w" in futex_*|ep_poll|do_epoll*|hrtimer*|0) [ $s = D ] || continue;; esac; echo "$s $(cat $t/comm) $w: $(head -6 $t/stack | sed 's/.*\\] //; s/+.*//' | tr '\\n' ' ')"; done; done | cut -c1-260 | head -120"""))
+    print(host(f"for p in $(pgrep -f 'aftersync run'); do grep -l fanotify /proc/$p/fdinfo/* | xargs cat; done | head -40; {OURS} status; tail -n 15 /tmp/aftersync.log; dmesg | tail -20"))

@@ -9,8 +9,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: again, far: "", run: "again.py out/again.json 40" }
-          - { name: again-2, far: "", run: "again.py out/again.json 40" }
+          - { name: again, far: "", run: "again.py out/again.json 40 copies" }
+          - { name: pause, far: "", run: "pause.py out/pause.json" }
+          - { name: pause-2, far: "", run: "pause.py out/pause-2.json" }
+          - { name: apps-near, far: "", run: "apps.py out/apps-near.json /tmp/waits/virtax-worker" }
+          - { name: apps-far, far: 5, run: "apps.py out/apps-far.json /tmp/waits/virtax-worker" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:

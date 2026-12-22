@@ -2,11 +2,11 @@
 
 pause.py OUT [TIMES]: copies of the first machine's disk are taken, with plain virtax and with aftersync, and with aftersync its
 program is killed as well. Beside every such moment stands one a second and a half later, at which nothing is done."""
-import statistics as st, sys, time, traceback
+import statistics as st, subprocess, sys, time, traceback
 
 from node import *
 from pg import *
-from vx import RES, rec, save, vx
+from vx import RES, ex, rec, save, vx
 
 OUT, TIMES = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 12
 
@@ -36,6 +36,10 @@ try:
     def again(): ours.kill(); ours.start()
     rounds("our program killed and started", again)
 except Exception as e:
-    traceback.print_exc(); rec("FAILED", repr(e)[:1500])
+    traceback.print_exc(); rec("FAILED", repr(e)[:1500]); standing()
+    for m in (M, NEIGHBOUR):
+        for what in (["true"], ["dd", "if=/dev/vda", "of=/dev/null", "bs=1M", "count=24", "skip=40", "iflag=direct"], ["psql", "-U", "postgres", "-h", "127.0.0.1", "-Atc", "select pid, state, wait_event_type, wait_event, left(query, 60) from pg_stat_activity"], ["dmesg"]):
+            try: print(m, what[:1], ex(m, *what, timeout=15, check=False)[-1500:])
+            except subprocess.TimeoutExpired: print(m, what[:1], "hangs")
 print(host(f"{OURS} status; tail -n 40 /tmp/aftersync.log")); save(OUT)
 sys.exit("FAILED" in RES)

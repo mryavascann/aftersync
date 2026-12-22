@@ -41,7 +41,7 @@ def save(path):
 
 def boot(image, name=None):
     d = vx("disk", "from-image", image, "--name", name or image.split("/")[-1])["id"]
-    vx("disk", "wait", d, js=False)
+    vx("disk", "wait", d, js=False, timeout=400)
     return d
 
 def copy(d): return vx("disk", "copy", d)["id"]
