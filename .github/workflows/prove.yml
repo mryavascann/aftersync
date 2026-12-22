@@ -9,12 +9,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: full-8, far: "", pool: 8GiB, run: "full.py out/full-8.json" }
-          - { name: full-32, far: "", pool: 32GiB, run: "full.py out/full-32.json" }
-          - { name: pause, far: "", pool: 32GiB, run: "pause.py out/pause.json 16" }
-          - { name: pause-2, far: "", pool: 32GiB, run: "pause.py out/pause-2.json 16" }
-          - { name: born, far: "", pool: 32GiB, run: "born.py out/born.json 6" }
-          - { name: stream, far: "", pool: 8GiB, run: "stream.py out/stream.json 3" }
+          - { name: apps-near, far: "", pool: 32GiB, run: "apps.py out/apps-near.json" }
+          - { name: apps-far, far: 5, pool: 20GiB, run: "apps.py out/apps-far.json" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:

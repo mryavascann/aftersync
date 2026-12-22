@@ -59,8 +59,8 @@ def wear(which):
 def cut(app, on):
     """The server and its disk go while files are being stored."""
     ours = Ours(on); path = f"/tmp/cut-{app}-{int(on)}.tsv"; p = subprocess.Popen([*OUTSIDE, app, HOST, PORT[app], path, str(NEXT[app]), "0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    time.sleep(12); die("gone", ours); p.kill(); NEXT[app] += 5000; come_back("gone", ours)
-    r = json.loads(until(lambda: ask(app, path, "check"))); return dict(told=r["told"], gone=len(r["gone"]), which=r["gone"][:12])
+    time.sleep(12); full = pool_said(); die("gone", ours); p.kill(); NEXT[app] += 5000; come_back("gone", ours)
+    r = json.loads(until(lambda: ask(app, path, "check"))); return dict(told=r["told"], gone=len(r["gone"]), which=r["gone"][:12], pool=full)
 
 
 try:
@@ -78,8 +78,10 @@ try:
         for turn in (1, 2):
             for app in APPS: rec(f"{app}, every flush waits, {turn}", times(app))
         wear("/tmp/worker-plain")
-    for on in (False, True):
-        for app in APPS: rec(f"{app}, the server and its disk gone, {'with aftersync' if on else 'plain virtax'}", cut(app, on))
+    for on in (True, False):     # in this order: after the second a program may not come up again
+        for app in APPS:
+            try: rec(f"{app}, the server and its disk gone, {'with aftersync' if on else 'plain virtax'}", cut(app, on))
+            except RuntimeError as e: rec(f"{app}, the server and its disk gone, {'with aftersync' if on else 'plain virtax'}", dict(does_not_come_back=str(e)[-160:], logs=host(f"timeout 8 vx machine logs {M[app]} 2>&1 | tail -12 | cut -c1-300")))
 except Exception as e:
     traceback.print_exc(); rec("FAILED", repr(e)[:1500]); print(host(f"{OURS} status; tail -n 30 /tmp/aftersync.log; vx machine list; " + "; ".join(f"timeout 5 vx machine logs {m} | tail -25" for m in M.values())))
 save(OUT)
