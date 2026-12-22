@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: MIT OR GPL-2.0-only */
 /* The few fields of the kernel's own types we read. The loader finds where each one is on the kernel it runs on. */
 #pragma once
 #include <linux/bpf.h>

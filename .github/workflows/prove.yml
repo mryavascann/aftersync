@@ -9,8 +9,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: near, far: "", rounds: "gone+aftersyncx2 power+aftersyncx2 copy+aftersyncx3 service+aftersyncx1" }
-          - { name: far, far: 20, rounds: "copyx1 gone+aftersyncx2 copy+aftersyncx3" }
+          - { name: near, far: "", run: "order.py out/near.json gone@20 gone@200 gone@600 power@20 power@300 gone+aftersync@20 gone+aftersync@300 power+aftersync@20 power+aftersync@300" }
+          - { name: far, far: 20, run: "order.py out/far.json gone@20 gone@200 gone@600 power@20 power@300 gone+aftersync@20 gone+aftersync@300 power+aftersync@20 power+aftersync@300" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:
@@ -25,8 +25,7 @@ jobs:
           [ -z "${{ matrix.far }}" ] || { sudo bash prove/far.sh make; export POOL_FILE=/var/lib/virtax-pool/pool.img; }
           WAN=1 bash prove/node.sh
       - name: cut
-        run: mkdir -p out && sudo env FAR=${{ matrix.far }} PATH=$PATH VIRTAX_API=$VIRTAX_API VIRTAX_API_KEY=$VIRTAX_API_KEY PYTHONPATH=prove python3 prove/cut.py out/${{ matrix.name }}.json ${{ matrix.rounds }}
+        run: mkdir -p out && sudo env FAR=${{ matrix.far }} PATH=$PATH VIRTAX_API=$VIRTAX_API VIRTAX_API_KEY=$VIRTAX_API_KEY PYTHONPATH=prove python3 prove/${{ matrix.run }}
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: "${{ matrix.name }}", path: out, if-no-files-found: ignore }
-# 01:35

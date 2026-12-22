@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Puts aftersync on a server that runs virtax: a program, two units, and from then on a gate at every machine's tap.
+#   sudo ./install.sh            the program built from this checkout, or the released one when there is no checkout
+#   sudo ./install.sh remove     takes all of it away again; machines and their disks are not touched
+set -euo pipefail
+REPO=${AFTERSYNC_REPO:-mryavascann/aftersync}
+BIN=/usr/local/bin/aftersync UNITS=/etc/systemd/system
+say() { printf '%s\n' "$*"; }
+stop() { printf 'aftersync is not installed: %s\n' "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || stop "run it as root"
+
+if [ "${1:-}" = remove ]; then
+  # First the links, then the units: the storage server requires the second one, and would be stopped with it.
+  systemctl disable --quiet aftersync.service aftersync-mend.service 2>/dev/null || true
+  systemctl daemon-reload
+  systemctl stop aftersync.service aftersync-mend.service 2>/dev/null || true
+  [ ! -x "$BIN" ] || "$BIN" off
+  rm -f "$BIN" "$UNITS/aftersync.service" "$UNITS/aftersync-mend.service"; systemctl daemon-reload; rm -rf /var/lib/aftersync
+  say "aftersync is gone; what machines say leaves at once again"; exit 0
+fi
+
+for tool in ip tc systemctl; do command -v "$tool" >/dev/null || stop "$tool is not there"; done
+grep -q bpf_struct_ops_Qdisc_ops /sys/kernel/btf/vmlinux 2>/dev/null || stop "this kernel ($(uname -r)) takes no packet queue written in eBPF; it needs CONFIG_NET_SCH_BPF, which Ubuntu, Debian and Fedora set"
+[ -f /etc/virtax/control.toml ] && command -v virtax-control >/dev/null || stop "this server is not a virtax control node; aftersync reads there which layers a disk has"
+[ -d /var/lib/virtax/storage ] || stop "this server has no virtax storage"
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" && pwd)
+if [ -n "${AFTERSYNC_BINARY:-}" ]; then from=$AFTERSYNC_BINARY
+elif [ -x "$here/target/release/aftersync" ]; then from=$here/target/release/aftersync
+else
+  work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  base=https://github.com/$REPO/releases/latest/download
+  curl -fsSL --retry 3 -o "$work/aftersync.tar.gz" "$base/aftersync-linux-$(uname -m).tar.gz"
+  curl -fsSL --retry 3 -o "$work/sums" "$base/SHA256SUMS"
+  (cd "$work" && grep " aftersync-linux-$(uname -m).tar.gz\$" sums | sed 's/aftersync-linux-[^ ]*/aftersync.tar.gz/' | sha256sum -c --quiet - && tar xzf aftersync.tar.gz)
+  from=$work/aftersync here=$work
+fi
+install -m 755 "$from" "$BIN.new" && mv "$BIN.new" "$BIN"
+install -m 644 "$here/install/aftersync.service" "$here/install/aftersync-mend.service" "$UNITS/"
+systemctl daemon-reload
+systemctl enable --quiet aftersync-mend.service aftersync.service
+systemctl start aftersync-mend.service
+systemctl restart aftersync.service
+for _ in $(seq 100); do "$BIN" status | grep -q "not told yet" || break; sleep .1; done
+"$BIN" status
+say "aftersync is on: nothing leaves a machine until what it wrote before is in the pool"

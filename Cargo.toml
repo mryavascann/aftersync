@@ -3,7 +3,7 @@ name = "aftersync"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
-license = "GPL-2.0-only"
+license = "MIT"
 description = "Nothing leaves a virtax machine until what it wrote before is in the pool"
 publish = false
 
