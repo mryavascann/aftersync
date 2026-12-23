@@ -1655,6 +1655,7 @@ fn is_looked_for_closely(own: u64) {
     lab.storage.write("lyr_a", 16384);
     if own == 0 {
         lab.storage.write("lyr_c", 8192);
+        File::open(lab.storage.0.join("lyr_c")).unwrap().sync_all().unwrap();
     }
     lab.storage.write("lyr_c", (64 << 20) + 16384);
     look(&mut keeper);
