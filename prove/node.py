@@ -117,7 +117,10 @@ def come_back(kind, ours, frozen={}):
         host(f"for i in 1 2 3 4 5 6 7 8; do umount {KEEP} && break; fuser -km {KEEP}; sleep .5; done"); must(f"mount {SOURCE} {KEEP}")
         if apart: one_disk()
     for name in frozen: host(f"rm -f {LAYERS}/{name}/pushed")
+    SEEN["at the start"] = host(f"date -u +%FT%T.%N; cat {HOME}/open.json; ls -la --time-style=full-iso {HOME}; ls -lasR --time-style=full-iso {LAYERS}")
     mended = ours.mend() if ours.on else ""
+    SEEN["mended"], SEEN["since"] = mended, host("date '+%F %T'").strip()
+    SEEN["after mending"] = host(f"cat {HOME}/open.json; ls -lasR --time-style=full-iso {LAYERS}")
     for name, files in frozen.items():
         begins = int.from_bytes(open(f"{LAYERS}/{name}/layer", "rb").read()[24:32], "little")
         if begins != files << 26: raise RuntimeError(f"the record of {name} says that this server's part begins at {begins}")
@@ -166,3 +169,24 @@ def went_wrong(error):
                "journalctl -u aftersync -u virtax-storage -u virtax-worker -u virtax-control -p warning -n 40 --no-pager -o cat | cut -c1-400"))
     print(host("""for p in $(pgrep -f 'virtax-worker|virtax-vmm|aftersync run'); do echo "== $p $(tr '\\0' ' ' </proc/$p/cmdline | cut -c1-90)";
       for t in /proc/$p/task/*; do w=$(cat $t/wchan); s=$(awk '/^State/{print $2}' $t/status); case "$w" in futex_*|ep_poll|do_epoll*|hrtimer*|0) [ $s = D ] || continue;; esac; echo "$s $(cat $t/comm) $w"; done; done | cut -c1-200 | head -60; dmesg | tail -15"""))
+
+
+SEEN = {}
+
+
+def closely(m, ready):
+    """All there is to know about a machine that did not come back as it was."""
+    def look(title, command): print(f"\n===== {title}\n" + re.sub(r"\x1b\[[0-9;]*m", "", host(command + " 2>&1")), flush=True)
+    for title, seen in SEEN.items(): print(f"\n===== {title}\n{seen}", flush=True)
+    look("storage and worker", f"journalctl -u virtax-storage -u virtax-worker -u virtax-control --since '{SEEN['since']}' --no-pager -o cat | cut -c1-900 | head -220")
+    look("layers", "virtax-control --config /etc/virtax/control.toml layers")
+    look("files now", f"cat {HOME}/open.json; ls -lasR --time-style=full-iso {LAYERS}")
+    look("console", f"timeout 10 vx machine logs {m} | tail -60")
+    look("machine", f"timeout 10 vx machine show {m} --json")
+    for words in ("/bin/busybox ls -la / /bin", "/bin/sh -c 'ls -la / | head -40'", "busybox sh -c 'mount; ls -la /'", "ls /"): look(words, f"timeout 20 vx machine exec {m} --no-terminal -- {words} | head -60")
+    host(f"mkdir -p out/then && cp -a --sparse=always {LAYERS} out/then/layers; cp -a --sparse=always {KEEP}/storage/aftersync-aside out/then/aside; rm -rf out/then/layers/lyr_* out/then/aside/*/lyr_*; tar -C out -czf out/then.tgz then; rm -rf out/then; ls -la out")
+    print("\n===== all that is here is thrown away, and the machine is read from the pool alone", flush=True)
+    must(f"systemctl stop {UNITS}"); host("pkill -9 virtax-vmm; sleep 1"); host(f"rm -rf {LAYERS}/*"); must(f"systemctl start {UNITS}")
+    try: ready(40); print("THE POOL HAS IT WHOLE", flush=True)
+    except Exception as e: print("THE POOL HAS IT BROKEN AS WELL", repr(e)[-300:], flush=True)
+    look("storage", "journalctl -u virtax-storage -n 60 --no-pager -o cat | cut -c1-600")

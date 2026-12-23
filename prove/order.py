@@ -4,7 +4,7 @@ server dies a moment later. Is what comes back the disk as it once was, or one w
 order.py OUT KIND@MSxN...: how the server dies, as in cut.py; how long after the first record in the disk's new layer; and how
 many rounds of it count for each side, by turns. A round counts when it could have gone wrong: the new layer had records, and the
 old one was not all in the pool. That is judged from the storage server's files, for both sides alike."""
-import re, subprocess, sys, threading, time
+import re, subprocess, sys, threading, time, traceback
 
 from logs import LAYERS, behind, records
 from node import *
@@ -21,7 +21,7 @@ ORDERED = open("/tmp/ordered", "rb").read()
 BRING = 'mkdir -p /run/o && mount -t tmpfs o /run/o && cat > /run/o/ordered && chmod +x /run/o/ordered && exec /run/o/ordered "$@"'
 
 
-def ready(limit=90):
+def ready(limit=40):
     began = time.time()
     while True:
         try: return ex(M, "sh", "-c", "mkdir -p /run/o")
@@ -59,7 +59,7 @@ def one(number, kind, on, ms):
     *stretches, (missing, last, there) = [[int(n) for n in line.split()] for line in ex(M, "sh", "-c", BRING, "sh", "read", DISK, str(number), str(RECORDS), inp=ORDERED, timeout=100).splitlines()]
     r = dict(counts=0 <= missing < min(in_new), later_without_earlier=there - missing if missing >= 0 else 0, first_missing=missing, last_there=last, there=there, stretches=stretches[:60], confirmed=confirmed + 1,
              new_layer_from=min(in_new), new_layer_records=len(in_new), behind_kib=left, layer_changed_after_ms=round(changed * 1e3))
-    print(kind, WITH if on else PLAIN, ms, "ms", r, new, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|sealed", 6), flush=True)
+    print(number, kind, WITH if on else PLAIN, ms, "ms", {k: r[k] for k in ('counts', 'later_without_earlier', 'first_missing', 'confirmed', 'behind_kib')}, new, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|sealed", 6), flush=True)
     roomy(); vx("disk", "remove", (copy.stdout.read().split() or ["-"])[-1], check=False, js=False); return r
 
 
@@ -69,12 +69,12 @@ try:
     one_disk(); time.sleep(8); pool(os.environ.get("FAR") or 0)
     for kind, ms, times in ROUNDS:
         found = {PLAIN: [], WITH: []}
-        for k, on in by_turns(3 * int(times)):
+        for on in (False, False, True) * int(times):
             side = WITH if on else PLAIN
-            if sum(r["counts"] for r in found[side]) == int(times): continue
             number += 1; r = one(number, kind, on, int(ms)); found[side].append(r); rec(f"{kind}, {side}, {ms} ms after the new layer began", found[side])
             if on: good &= r["later_without_earlier"] == 0
         for side, rs in found.items():
             if sum(r["counts"] for r in rs) < int(times): print(f"{kind}, {side}: only {sum(r['counts'] for r in rs)} of {len(rs)} rounds could have gone wrong", flush=True)
-except Exception as e: went_wrong(e)
+except Exception as e:
+    print('IT HAPPENED WITH', side, 'IN ROUND', number - 1_000_000, flush=True); traceback.print_exc(); rec('FAILED', repr(e)[:900]); closely(M, ready)
 print(host("tail -n 25 /tmp/aftersync.log")); end(good)
