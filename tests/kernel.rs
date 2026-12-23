@@ -869,3 +869,36 @@ fn a_write_that_was_cut_short_is_passed_when_the_log_goes_on_behind_it() {
     lab.storage.push("lyr_a", (64 << 20) + 8192);
     assert_eq!(machine.heard(SOON), [1]);
 }
+
+#[test]
+#[ignore = "needs root"]
+fn the_kernel_side_of_another_build_is_replaced_and_leaves_nothing_behind() {
+    let mut lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    lab.storage.write("lyr_a", 8192);
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    drop(lab.kernel.take());
+    let pins = Path::new("/sys/fs/bpf/aftersync-test");
+    let build = std::fs::read_dir(pins)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().contains("build-"))
+        .unwrap();
+    std::fs::remove_dir(&build).unwrap();
+    std::fs::create_dir(pins.join("build-before")).unwrap();
+    let cards = || {
+        let names = std::fs::read_dir("/sys/class/net").unwrap().map(|card| card.unwrap().file_name());
+        names.filter(|name| name.to_string_lossy().starts_with("as")).count()
+    };
+    assert_eq!(cards(), 2, "the tap, and the card its frames wait at");
+    let next = Kernel::up(pins, &lab.storage.0).unwrap();
+    assert_eq!((next.gated(), next.layers().unwrap(), cards()), (vec![], vec![], 1));
+    assert!(build.exists());
+    machine.say(2);
+    assert_eq!(machine.heard(SOON), [2], "it has no gate until somebody puts one there");
+    next.gate(&machine.name).unwrap();
+    machine.say(3);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    lab.kernel = Some(next);
+}

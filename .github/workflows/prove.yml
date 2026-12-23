@@ -10,8 +10,9 @@ jobs:
       matrix:
         include:
           - { name: change, far: 5, pool: 20GiB, old: 0.1.17, run: "change.py out/change.json 0.1.18" }
-          - { name: apps-near, far: "", pool: 32GiB, run: "apps.py out/apps-near.json cuts" }
           - { name: apps-far, far: 5, pool: 20GiB, run: "apps.py out/apps-far.json cuts" }
+          - { name: cuts-far, far: 5, pool: 20GiB, run: "cut.py out/cuts-far.json gone+aftersyncx4 copy+aftersyncx4 power+aftersyncx3 gonex2" }
+          - { name: install, far: "", pool: 32GiB, run: "install.py out/install.json" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:
