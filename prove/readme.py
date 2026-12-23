@@ -1,74 +1,96 @@
-"""Puts what the experiments found into the README's tables, between their markers.
+"""Puts what the experiments found into the README's tables, between their markers. Takes only runs that ended, in which aftersync
+kept its promise, and that were all made of one state of this repository; and leaves no table without them.
 
-readme.py NUMBERS: a directory with one directory of results for each job that ran"""
-import glob, json, re, statistics as st, sys
+readme.py NUMBERS: a directory with the results of every job, as the workflow leaves them"""
+import glob, json, re, sys
 
-ROOT, README = sys.argv[1], "README.md"
-found = {p.replace("\\", "/"): json.load(open(p)) for p in sorted(glob.glob(f"{ROOT}/**/*.json", recursive=True))}
-bad = [p for p, r in found.items() if "FAILED" in r]
+PLAIN, WITH, README = "plain virtax", "with aftersync", "README.md"
+found = {}
+for path in sorted(glob.glob(f"{sys.argv[1]}/**/*.json", recursive=True)):
+    with open(path) as f: found[path] = json.load(f)
+bad = [p for p, r in found.items() if not (r["about"]["ended"] and r["about"].get("good"))]
 if bad: sys.exit(f"these did not end well: {bad}")
-PLAIN, OURS = "plain virtax", "with aftersync"
-far = lambda p: "far" in p
+if len(made := {(r["about"]["commit"], r["about"]["virtax"]) for r in found.values()}) != 1: sys.exit(f"these are not of one state: {made}")
 
 
 def table(*rows): return "\n".join("| " + " | ".join(map(str, r)) + " |" for r in rows)
 
 
+def where(r):
+    """How far the pool is, as measured: how long a synced write to it takes."""
+    ms = r["about"]["a_synced_write_to_the_pool_ms"]; return "beside the server" if ms < 2 else f"{ms:.0f} ms away"
+
+
+def each(pattern):
+    """Every result with such a name: how far its pool was, what the name says, and its value."""
+    for r in found.values():
+        for name, value in r.items():
+            if m := re.fullmatch(pattern, name): yield where(r), m.groups(), value
+
+
+def lost(told, gone):
+    """`told` rows in all, and how many of them were gone: in how many deaths, and at worst."""
+    if not told: return ""
+    if not sum(gone): return f"{sum(told):,}, then **0** ({len(gone)} deaths)"
+    return f"{sum(told):,}, then **{sum(gone):,}** (in {sum(g > 0 for g in gone)} of {len(gone)} deaths, {max(gone):,} at worst)"
+
+
 def cuts():
-    how = dict(gone="its disk is gone with it", power="the power goes", quiet="the power goes, when all had been in the pool for a second", copy="the power goes, just after a copy of the machine was taken")
-    out = []
-    for away in (False, True):
-        for kind, says in how.items():
-            cell = {}
-            for side in (PLAIN, OURS):
-                told, gone = [], []
-                for p, r in found.items():
-                    if far(p) == away and f"{kind}, {side}: told" in r: told += r[f"{kind}, {side}: told"]; gone += r[f"{kind}, {side}: told and gone"]
-                cell[side] = f"{sum(told):,}, then **{sum(gone):,}** (in {sum(g > 0 for g in gone)} of {len(gone)} deaths, up to {max(gone):,})" if sum(gone) else f"{sum(told):,}, then **0** ({len(gone)} deaths)" if told else ""
-            if any(cell.values()): out.append((says, "a write takes 10 ms" if away else "in the server", cell[PLAIN], cell[OURS]))
-    return table(*out)
-
-
-def order():
-    cell = {}
-    for p, r in found.items():
-        for name, v in r.items():
-            if m := re.fullmatch(r"(\w+), (.+), (\d+) ms after the copy began", name): cell.setdefault((far(p), int(m[3]), m[1]), {}).setdefault(m[2], []).append(v["later_without_earlier"])
-    shown = lambda xs: ", ".join(f"{x:,}" for x in xs)
-    return table(*[(f"{ms} ms{', pool far away' if away else ''}", shown(c.get(PLAIN, [])), shown(c.get(OURS, []))) for (away, ms, _), c in sorted(cell.items())])
-
-
-def apps():
-    rows, which = [("", "Pool", "Plain virtax: told, then gone", "With aftersync: told, then gone"), ("---",) * 4], dict(nextcloud="Nextcloud, files", gitea="Gitea, issues")
-    for away in (False, True):
-        for app, says in which.items():
-            cell = []
-            for side in (PLAIN, OURS):
-                got = [r[f"{app}, the server and its disk gone, {side}"] for p, r in found.items() if far(p) == away and f"{app}, the server and its disk gone, {side}" in r]
-                got = [g for g in got if not g.get("pool")]
-                dead = sum("does_not_come_back" in g for g in got); told, gone = (sum(g.get(k, 0) for g in got) for k in ("told", "gone"))
-                cell.append("does not come up again" if dead else f"{told}, then **{gone}**" if got else "")
-            if any(cell): rows.append((says, "a write takes 10 ms" if away else "in the server", *cell))
+    how = dict(gone="with its machines' disks; only the pool is left", power="the power goes", copy="the power goes, just after a copy of the machine was taken", quiet="the power goes, after a second in which the pool had all",
+               alone="with its machines' disks, and aftersync's own program was dead before it")
+    cell, broken = {}, {}
+    for pool, (kind, side, what), value in each(r"(\w+), (plain virtax|with aftersync): (told|told and gone|the table and its index are whole)"):
+        if kind not in how: continue
+        cell.setdefault((pool, kind), {}).setdefault((side, what), []).extend(value)
+    rows = []
+    for (pool, kind), c in sorted(cell.items(), key=lambda x: (x[0][0], list(how).index(x[0][1]))):
+        plain, ours = [lost(c.get((side, "told"), []), c.get((side, "told and gone"), [])) for side in (PLAIN, WITH)]
+        if hurt := sum(v != "yes" for v in c.get((PLAIN, "the table and its index are whole"), [])): plain += f"; index broken in {hurt}"
+        rows.append((how[kind], pool, plain or "–", ours))
     return table(*rows)
 
 
+def order():
+    how, cell = dict(gone="with its machines' disks", power="the power goes"), {}
+    for pool, (kind, side, ms), rounds in each(r"(\w+), (plain virtax|with aftersync), (\d+) ms after the new layer began"):
+        cell.setdefault((pool, kind, int(ms)), {}).setdefault(side, []).extend(r["later_without_earlier"] for r in rounds if r["counts"])
+    shown = lambda xs: ", ".join(f"{x:,}" for x in xs)
+    return table(*[(f"{how[kind]}, {ms} ms after", pool, shown(c.get(PLAIN, [])), shown(c.get(WITH, []))) for (pool, kind, ms), c in sorted(cell.items())])
+
+
+def programs():
+    says, cell = dict(redis="Redis, `appendfsync always`: keys", gitea="Gitea: issues"), {}
+    for pool, (app, side, what), value in each(r"(redis|gitea), (plain virtax|with aftersync): (told|told and gone)"): cell.setdefault((app, pool), {}).setdefault((side, what), []).extend(value)
+    return table(*[(says[app], pool, *[lost(c.get((side, "told"), []), c.get((side, "told and gone"), [])) for side in (PLAIN, WITH)]) for (app, pool), c in sorted(cell.items(), reverse=True)])
+
+
 def cost():
-    rows = [("Median, ms (two turns)", "Pool", "Plain virtax", "With aftersync", "Every flush waits for the pool"), ("---",) * 5]
-    for away in (False, True):
-        for app, says in dict(nextcloud="An upload to Nextcloud", gitea="A new issue in Gitea").items():
-            cell = []
-            for side in (PLAIN, OURS, "every flush waits"): cell.append(" / ".join(f"{r[k]['median_ms']:.0f}" for p, r in found.items() if far(p) == away for k in (f"{app}, {side}, 1", f"{app}, {side}, 2") if k in r))
-            if any(cell): rows.append((says, "a write takes 10 ms" if away else "in the server", *cell))
-    more = []
-    for p, r in found.items():
-        if f"{PLAIN}, nothing written" in r:
-            a, b = [[r[f"{s}, {w}"]["median"] for s in (PLAIN, OURS)] for w in ("nothing written", "while it writes 16 KiB and flushes, 40 times a second")]
-            more.append(f"A download from a machine runs at {a[1]:.0f} MB/s ({a[0]:.0f} without aftersync), and at {b[1]:.0f} ({b[0]:.0f}) while the machine writes and flushes 40 times a second.")
-    return table(*rows) + "".join("\n\n" + m for m in more)
+    says, cell = dict(nextcloud="A small upload to Nextcloud", gitea="A new issue in Gitea"), {}
+    for pool, (app, side), v in each(r"(nextcloud|gitea), (plain virtax|with aftersync|every flush waits), ms, \d"): cell.setdefault((app, pool), {}).setdefault(side, []).append(f"{v['median']:.0f} ({v['p90']:.0f})")
+    return table(*[(says[app], pool, *[" / ".join(c.get(side, [])) for side in (PLAIN, WITH, "every flush waits")]) for (app, pool), c in sorted(cell.items(), key=lambda x: (x[0][1], x[0][0]))])
 
 
-text = open(README, encoding="utf-8").read()
-for name, made in dict(cuts=cuts, order=order, apps=apps, cost=cost).items():
-    body = made(); print(f"== {name}\n{body}\n")
-    if body: text, n = re.subn(rf"<!-- {name} -->\n(?:.*?<!-- /{name} -->\n)?", lambda m: f"<!-- {name} -->\n{body}\n<!-- /{name} -->\n", text, flags=re.S); assert n == 1, name
-open(README, "w", encoding="utf-8", newline="\n").write(text)
+def rates():
+    """What a client waits for a row, and how many it is told of."""
+    cell = {}
+    for pool, (kind, side, what), v in each(r"(gone|power|copy), (plain virtax|with aftersync): (rows a second|a client waits, ms)"): cell.setdefault((pool, side), {}).setdefault(what, []).extend(v)
+    middle = lambda xs: sorted(xs)[len(xs) // 2]
+    return table(*[(pool, side, f"{middle(c['a client waits, ms']):.1f} ms", f"{middle(c['rows a second']):,}") for (pool, side), c in sorted(cell.items(), key=lambda x: (x[0][0], x[0][1] == WITH))])
+
+
+def stream():
+    a, b = ({side: v for _, (side,), v in each(rf"(plain virtax|with aftersync), {what}, MB a second")} for what in ("nothing written", "while it writes 16 KiB and flushes, again and again"))
+    if not a: return ""
+    often = next(v for _, _, v in each("flushes a second meanwhile"))[WITH]
+    return (f"A download from a machine runs at {a[WITH]['median']:.0f} MB/s ({a[PLAIN]['median']:.0f} without aftersync; slowest {a[WITH]['worst']} and {a[PLAIN]['worst']}). While the machine writes and flushes "
+            f"{min(often)} to {max(often)} times a second, at {b[WITH]['median']:.0f} ({b[PLAIN]['median']:.0f}; slowest {b[WITH]['worst']} and {b[PLAIN]['worst']}).")
+
+
+with open(README, encoding="utf-8") as f: text = f.read()
+for name, make in dict(cuts=cuts, order=order, programs=programs, cost=cost, rates=rates, stream=stream).items():
+    body = make(); print(f"== {name}\n{body}\n")
+    if not body and "partly" not in sys.argv: sys.exit(f"nothing was found for `{name}`")
+    text, n = re.subn(rf"<!-- {name} -->\n(?:.*?<!-- /{name} -->\n)?", lambda m: f"<!-- {name} -->\n{body}\n<!-- /{name} -->\n", text, flags=re.S)
+    if n != 1: sys.exit(f"the README has {n} places for `{name}`")
+if "partly" not in sys.argv:
+    with open(README, "w", encoding="utf-8", newline="\n") as f: f.write(text)

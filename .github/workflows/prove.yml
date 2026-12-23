@@ -9,9 +9,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: change, far: 5, pool: 20GiB, old: 0.1.17, run: "change.py out/change.json 0.1.18" }
-          - { name: keys-far, far: 5, pool: 20GiB, run: "keys.py out/keys-far.json 3" }
-          - { name: keys-near, far: "", pool: 32GiB, run: "keys.py out/keys-near.json 3" }
+          - { name: near, far: "", run: "cut.py out/near.json gonex2 copyx2 powerx2 quietx1 alonex1" }
+          - { name: far, far: 5, run: "cut.py out/far.json gonex2 copyx2 powerx1 alonex1" }
+          - { name: order-near, far: "", run: "order.py out/order-near.json gone@600x2 power@300x2" }
+          - { name: order-far, far: 5, run: "order.py out/order-far.json gone@600x2 power@300x2" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:
@@ -24,13 +25,13 @@ jobs:
           sudo pip install -q --break-system-packages --root-user-action=ignore 'psycopg[binary]'
       - name: node
         run: |
-          [ -z "${{ matrix.far }}" ] || { sudo bash prove/far.sh make; export POOL_FILE=/var/lib/virtax-pool/pool.img; }
-          export VIRTAX_VERSION=${{ matrix.old }}; POOL=${{ matrix.pool }} WAN=1 bash prove/node.sh
+          sudo bash prove/far.sh make     # the pool has a disk of its own, which can be far away
+          export VIRTAX_VERSION=${{ matrix.old }}; POOL_FILE=/var/lib/virtax-pool/pool.img POOL=20GiB WAN=1 bash prove/node.sh
       - if: contains(matrix.run, '/tmp/waits')
         run: gh run download 51169918727 -n worker-flush-waits -D /tmp/waits && ls -la /tmp/waits
         env: { GH_TOKEN: "${{ github.token }}" }
       - name: cut
-        run: mkdir -p out && sudo env FAR=${{ matrix.far }} PATH=$PATH VIRTAX_API=$VIRTAX_API VIRTAX_API_KEY=$VIRTAX_API_KEY PYTHONPATH=prove python3 prove/${{ matrix.run }}
+        run: mkdir -p out && sudo env FAR=${{ matrix.far }} PATH=$PATH VIRTAX_API=$VIRTAX_API VIRTAX_API_KEY=$VIRTAX_API_KEY GITHUB_RUN_ID=$GITHUB_RUN_ID PYTHONPATH=prove python3 prove/${{ matrix.run }}
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: "${{ matrix.name }}", path: out, if-no-files-found: ignore }

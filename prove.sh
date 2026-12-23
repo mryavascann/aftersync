@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What a server's death takes with it, with and without aftersync, measured here.
 #   ./prove.sh            about 15 minutes, on a server that has nothing on it: Ubuntu 26.04 with /dev/kvm, 8 GiB of memory
-#   ./prove.sh short      about 6 minutes: two deaths without aftersync and two with it
+#   ./prove.sh short      about 6 minutes: two deaths with plain virtax and two with aftersync
 # It makes the server a virtax node of its own, has clients in another network namespace add rows to a Postgres in a machine,
 # and lets the server die under them. What those clients were told is written down outside; what is there afterwards is counted.
 set -euo pipefail
@@ -24,9 +24,10 @@ set -a; . "$state"; set +a
 run() { sudo env PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" PYTHONPATH=prove python3 "prove/$1" "out/$2.json" "${@:3}" >"out/$2.log" 2>&1 || { tail -40 "out/$2.log"; exit 1; }; }
 mkdir -p out
 if [ "${1:-}" = short ]; then
-  run cut.py cut gonex1 copyx1 gone+aftersyncx1 copy+aftersyncx1
+  run cut.py cut gonex1 copyx1
+  python3 prove/table.py out/cut.json
 else
-  run cut.py cut gonex2 powerx2 copyx2 gone+aftersyncx2 power+aftersyncx2 copy+aftersyncx2
-  run order.py order gone@600 power@300 gone+aftersync@600 power+aftersync@300
+  run cut.py cut gonex2 powerx2 copyx2
+  run order.py order gone@600x1 power@300x1
+  python3 prove/table.py out/cut.json out/order.json
 fi
-python3 prove/table.py out/*.json

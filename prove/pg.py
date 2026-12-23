@@ -4,6 +4,8 @@ import os, statistics as st, subprocess, sys, time
 from node import OURS, host
 from vx import boot, ex, vx
 
+SESSIONS = 8
+
 
 def machine(name="pg"):
     disk, net = boot("docker.io/library/postgres:17-alpine", name), vx("network", "create", "--name", f"n-{name}")["id"]
@@ -14,6 +16,7 @@ BOOT, M = machine()
 
 
 def ready(limit=90, m=M):
+    """Until the database takes connections. Says how long that was."""
     began, last = time.time(), ""
     while time.time() - began < limit:
         try:
@@ -26,10 +29,16 @@ def ready(limit=90, m=M):
 def q(statement, m=M): return ex(m, "psql", "-U", "postgres", "-h", "127.0.0.1", "-Atc", statement).strip()
 
 
+def fresh(m=M, space=""):
+    """A table with nothing in it, whatever became of the one before."""
+    q("drop table if exists t", m)
+    q(f"create table t (who int, n int, primary key (who, n){' using index tablespace ' + space if space else ''}){' tablespace ' + space if space else ''}", m)
+
+
 def prepare(m):
     """A table in it, and the port it is reached at."""
     ready(m=m); time.sleep(1)
-    q("create table t (who int, n int, primary key (who, n))", m); q("create extension if not exists amcheck", m)
+    fresh(m); q("create extension if not exists amcheck", m)
     ex(m, "sync")     # the image writes its own settings and never syncs them
     return str(vx("port", "allocate", "ports", "tcp", "--to", f"{m}:eth0:5432")["port"])
 
@@ -49,10 +58,21 @@ def reached(limit=60, port=PORT):
     raise RuntimeError("no way in: " + last.stderr[-400:] + host(f"{OURS} status; ip -br a; journalctl -u virtax-ingress -u virtax-worker -n 30 --no-pager -o cat | cut -c1-300"))
 
 
-def load(path, port=PORT): return subprocess.Popen([*CLIENTS, "prove/clients.py", os.environ["VIRTAX_API"], port, "8", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+class Load:
+    """Eight clients that add rows from outside, until they are stopped."""
 
+    def __init__(self, path, port=PORT, rows=1):
+        self.path = path; open(path, "w").close()
+        self.p = subprocess.Popen([*CLIENTS, "prove/clients.py", os.environ["VIRTAX_API"], port, str(SESSIONS), path, str(rows)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
-def stop(clients): clients.kill(); host("pkill -f '[c]lients.py'")
+    def all_answered(self, within=2):
+        """Every one of them is still at it: each was told of a row a moment ago, on the connection it began with."""
+        now = time.monotonic(); lately = {who for who, _, at, _ in told(self.path) if at > now - within}
+        if len(lately) != SESSIONS or self.p.poll() is not None: raise RuntimeError(f"only {len(lately)} of {SESSIONS} clients were answered in the last {within} s")
+
+    def stop(self):
+        """Says what they complained of."""
+        self.p.kill(); return self.p.stdout.read().strip()
 
 
 def told(path): return [(int(who), int(n), float(at), float(took)) for who, n, at, took in (l.split("\t") for l in open(path) if l.endswith("\n") and l.count("\t") == 3)]
@@ -64,12 +84,13 @@ def rows(m=M): return {tuple(map(int, r.split("|"))) for r in q("select who, n f
 def after(path, m=M):
     """What the clients had been told, against what is there."""
     asked = told(path); there = rows(m); gone = [x for x in asked if (x[0], x[1]) not in there]
+    if not asked: raise RuntimeError("nobody was told of a row")
     end = max(x[2] for x in asked)
     return dict(told=len(asked), gone=len(gone), back_ms=round((end - min(x[2] for x in gone)) * 1e3) if gone else 0,
                 a_second=round(len(asked) / (end - asked[0][2])), wait_ms=round(st.median(x[3] for x in asked) * 1e3, 2))
 
 
 def sound():
-    """Whether the database itself still finds its table and index whole."""
+    """Whether the database itself still finds the table and its index whole."""
     try: return q("select bt_index_check('t_pkey', true); select 'yes'").splitlines()[-1]
     except Exception as e: return repr(e)[-300:]

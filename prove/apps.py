@@ -1,17 +1,19 @@
-"""Programs people run, as they come, in a machine each: how long an upload to Nextcloud and a new issue in Gitea take, and
-whether what they said is stored is there after the server died.
+"""Programs people run, as they come, in a machine each. How long do an upload of a small file to Nextcloud and a new issue in
+Gitea take? And is what they said is stored there after the server died?
 
-apps.py OUT [WORKER | cuts]: with `cuts` only the second is asked, of eight clients of Gitea at once; and of Nextcloud whether
-its files are there when nothing but the machine died, for it does not have what it stores synced. WORKER is virtax's worker with the change flush-waits.py makes, to compare with: there every flush waits
-for the pool."""
-import json, os, statistics as st, subprocess, sys, time, traceback
+apps.py OUT [WORKER]    how long, by turns. WORKER is virtax's worker with the change flush-waits.py makes, to compare with: there
+                        every flush waits for the pool
+apps.py OUT cuts        Gitea's issues after the server died with its disks. And of Nextcloud, whether its files are there when
+                        nothing but its machine died: it does not have what it stores synced, so that no disk can keep it"""
+import json, os, subprocess, sys, time
 
+from logs import behind
 from node import *
-from vx import RES, boot, ex, rec, save, vx
+from vx import boot, end, ex, rec, spread, vx
 
-OUT, CUTS = sys.argv[1], "cuts" in sys.argv
+CUTS = "cuts" in sys.argv
 WAITS = sys.argv[2] if len(sys.argv) > 2 and not CUTS else None
-FAR, HOST, BIN = os.environ.get("FAR"), os.environ["VIRTAX_API"], "/usr/local/bin/virtax-worker"
+HOST, BIN = os.environ["VIRTAX_API"], "/usr/local/bin/virtax-worker"
 OUTSIDE = ["ip", "netns", "exec", "clients", sys.executable, "prove/ask.py"]
 APPS = {"nextcloud": ("docker.io/library/nextcloud:latest", 80, "1G", ["SQLITE_DATABASE=nc", "NEXTCLOUD_ADMIN_USER=lab", "NEXTCLOUD_ADMIN_PASSWORD=lab-only-1", f"NEXTCLOUD_TRUSTED_DOMAINS={HOST}"]),
         "gitea": ("docker.io/gitea/gitea:latest", 3000, "512M", ["GITEA__security__INSTALL_LOCK=true"])}
@@ -49,8 +51,9 @@ def first(app):
 
 
 def times(app, count=25):
+    """One client, one thing after the other, each on a connection of its own: from before it connects until it has the answer."""
     path = f"/tmp/{app}-{time.monotonic():.0f}.tsv"; ask(app, path, NEXT[app], count + 3); NEXT[app] += count + 3
-    took = sorted(float(l.split("\t")[2]) * 1e3 for l in list(open(path))[3:]); return dict(median_ms=round(st.median(took), 1), p90_ms=round(took[int(len(took) * .9)], 1))
+    with open(path) as f: return spread([float(line.split("\t")[2]) * 1e3 for line in list(f)[3:]])
 
 
 def wear(which):
@@ -58,45 +61,46 @@ def wear(which):
     for app in APPS: until(lambda: ask(app, "/tmp/first.tsv", 10_000 + int(time.time()) % 100_000, 1))
 
 
-def cut(app, on, k, clients=1, kind="gone"):
-    """The server and its disk go while things are being stored. machine: the machine dies, and all it wrote is there."""
+def cut(app, on, k, clients=1, machine_only=False):
+    """The server dies while things are being stored. Or only the machine does, and all it wrote to its disk stays."""
     ours = Ours(on); paths = [f"/tmp/cut-{app}-{int(on)}-{k}-{i}.tsv" for i in range(clients)]
     asking = [subprocess.Popen([*OUTSIDE, app, HOST, PORT[app], path, str(NEXT[app] + 1000 * i), "0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for i, path in enumerate(paths)]
-    time.sleep(12 + k * .37); full = pool_said()
-    if kind == "gone": die(kind, ours)
-    else: kill_all()
+    time.sleep(12 + k * .37); left = behind()
+    if any(p.poll() is not None for p in asking): raise RuntimeError(f"a client of {app} ended before the server died")
+    if machine_only: host("pkill -9 virtax-vmm")
+    else: die("gone", ours)
     for p in asking: p.kill()
     NEXT[app] += 1000 * clients
-    if kind == "gone": come_back(kind, ours)
-    else: host(f"systemctl start {UNITS}")
-    rs = [json.loads(until(lambda: ask(app, path, "check"))) for path in paths]; return dict(told=sum(r["told"] for r in rs), gone=sum(len(r["gone"]) for r in rs), pool=full)
+    if not machine_only: come_back("gone", ours)
+    else: time.sleep(2); print(host(f"vx machine list; for m in {' '.join(M.values())}; do vx machine start $m --wait; done"))
+    rs = [json.loads(until(lambda: ask(app, path, "check"))) for path in paths]; roomy()
+    r = dict(told=sum(r["told"] for r in rs), gone=sum(len(r["gone"]) for r in rs), behind_kib=left)
+    if not r["told"]: raise RuntimeError(f"{app} said of nothing that it is stored")
+    return r
 
 
+good, found = True, {}
 try:
     for app in APPS: begin(app)
     for app in APPS: first(app)
-    print("both are set up"); time.sleep(10)
-    if FAR: print(host(f"bash prove/far.sh {FAR}"))
-    trim()
-    for turn in () if CUTS else (1, 2):
-        for app in APPS: rec(f"{app}, plain virtax, {turn}", times(app))
-        ours = Ours(True)
-        for app in APPS: rec(f"{app}, with aftersync, {turn}", times(app))
-        print(ours.status()); ours.reboot()
-    if WAITS:
-        host(f"cp -p {BIN} /tmp/worker-plain"); wear(WAITS)
-        for turn in (1, 2):
-            for app in APPS: rec(f"{app}, every flush waits, {turn}", times(app))
-        wear("/tmp/worker-plain")
+    print("both are set up"); one_disk(); time.sleep(10); pool(os.environ.get("FAR") or 0); trim()
     if CUTS:
-        rec("nextcloud, only the machine died, plain virtax", cut("nextcloud", False, 0, kind="machine"))
+        rec("nextcloud, only its machine died, plain virtax", cut("nextcloud", False, 0, machine_only=True))
         print(ex(M["nextcloud"], "sh", "-c", "cd /var/www/html/data/lab/files && ls -ls | tail -8"))
-        for on in (True, False):     # in this order: after the second it may not come up again
-            for k in range(3):
-                name = f"gitea, eight clients, the server and its disk gone, {'with aftersync' if on else 'plain virtax'}, {k + 1}"
-                try: rec(name, cut("gitea", on, k, 8))
-                except RuntimeError as e: rec(name, dict(does_not_come_back=str(e)[-160:], logs=host(f"timeout 8 vx machine logs {M['gitea']} 2>&1 | tail -12 | cut -c1-300"))); break
+        for k, on in by_turns(3):
+            side = WITH if on else PLAIN; r = cut("gitea", on, k, 8); found.setdefault(side, []).append(r)
+            for what, name in dict(told="told", gone="told and gone", behind_kib="KiB the pool did not have when it died").items(): rec(f"gitea, {side}: {name}", [x[what] for x in found[side]])
+            if on: good &= r["gone"] == 0
+    else:
+        for k, on in by_turns(2):
+            ours = Ours(on)
+            for app in APPS: rec(f"{app}, {WITH if on else PLAIN}, ms, {k + 1}", times(app))
+            print(ours.status()); ours.reboot()
+        if WAITS:
+            host(f"cp -p {BIN} /tmp/worker-plain"); wear(WAITS)
+            for k in (1, 2):
+                for app in APPS: rec(f"{app}, every flush waits, ms, {k}", times(app))
+            wear("/tmp/worker-plain")
 except Exception as e:
-    traceback.print_exc(); rec("FAILED", repr(e)[:1500]); print(host(f"{OURS} status; tail -n 30 /tmp/aftersync.log; vx machine list; " + "; ".join(f"timeout 5 vx machine logs {m} | tail -25" for m in M.values())))
-save(OUT)
-sys.exit("FAILED" in RES)
+    went_wrong(e); print(host("; ".join(f"timeout 5 vx machine logs {m} | tail -25" for m in M.values())))
+end(good)

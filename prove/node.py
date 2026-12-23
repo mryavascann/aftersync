@@ -1,8 +1,12 @@
-"""The server that a virtax node runs on: how it dies, how it comes back, and aftersync on it."""
+"""The server that a virtax node runs on: how it dies, how it comes back, how far its pool is, and aftersync on it."""
 import fcntl, json, os, re, struct, subprocess, time
 
-KEEP, LAYERS = "/var/lib/virtax", "/var/lib/virtax/storage/layers"
+from logs import LAYERS, behind
+from vx import ABOUT, RES, rec
+
+KEEP, HOME = "/var/lib/virtax", "/var/lib/aftersync"
 OURS = os.environ.get("AFTERSYNC", "target/release/aftersync")
+PLAIN, WITH = "plain virtax", "with aftersync"
 
 
 def host(command, timeout=120):
@@ -23,7 +27,7 @@ print(UNITS, "on", SOURCE, host(f"findmnt -no FSTYPE,OPTIONS {KEEP}"))
 
 
 class Ours:
-    """aftersync as it runs on a server: its program beside virtax, its gates in the kernel."""
+    """aftersync as it runs on a server: its program beside virtax, its gates in the kernel. Or nothing of it, when not `on`."""
     log = open("/tmp/aftersync.log", "a")
 
     def __init__(self, on):
@@ -39,7 +43,7 @@ class Ours:
 
     def status(self): return host(f"{OURS} status")
 
-    def gates(self): return "\n".join(l for l in self.status().splitlines() if l.startswith("virtax-x"))
+    def gates(self): return "\n".join(line for line in self.status().splitlines() if line.startswith("virtax-x"))
 
     def kill(self):
         if self.p: self.p.kill(); self.p.wait(); self.p = None
@@ -49,10 +53,24 @@ class Ours:
         self.kill(); host(f"{OURS} off")
 
     def mend(self):
-        path = "/var/lib/aftersync/open.json"
-        if not os.path.exists(path): return ""
-        state = json.load(open(path)); state["boot"] = "the boot before"; json.dump(state, open(path, "w"))
-        return host(f"{OURS} mend")
+        other_boot()
+        return host(f"{OURS} mend") if os.path.exists(f"{HOME}/open.json") else ""
+
+
+def other_boot():
+    """What aftersync noted is from the boot before: the kernel here never went down. When it was noted stays as it was."""
+    path = f"{HOME}/open.json"
+    if not os.path.exists(path): return
+    at, state = os.stat(path), json.load(open(path))
+    state["boot"] = "the boot before"
+    with open(path, "w") as f: json.dump(state, f)
+    os.utime(path, ns=(at.st_atime_ns, at.st_mtime_ns))
+
+
+def one_disk():
+    """What aftersync notes is on the disk that dies, as on a server that has one."""
+    os.makedirs(f"{KEEP}/.aftersync", exist_ok=True); os.makedirs(HOME, exist_ok=True)
+    if not os.path.ismount(HOME): must(f"mount --bind {KEEP}/.aftersync {HOME}")
 
 
 def power_off():
@@ -62,20 +80,30 @@ def power_off():
 
 
 def kill_all():
-    host(f"for u in {UNITS}; do systemctl kill -s KILL $u; done; pkill -9 virtax-vmm; systemctl stop {UNITS}; pkill -9 '^virtax-(vmm|worker|control|ingress)'; true")
+    """All of virtax at once, the storage server first: nothing more gets to the pool while the others die."""
+    others = " ".join(u for u in UNITS.split() if "storage" not in u)
+    host(f"systemctl kill -s KILL virtax-storage.service {others}; pkill -9 virtax-vmm; systemctl stop {UNITS}; pkill -9 '^virtax-(vmm|worker|control|ingress)'; true")
 
 
 def die(kind, ours):
-    """The server is gone in the middle of what it was doing. power: what was not synced to its disk is lost; gone: all its disk."""
+    """The server is gone in the middle of what it was doing.
+
+    gone: with all it had of its machines' disks. What the control node knows is kept, and the pool.
+    anything else: the power goes, and what was not synced to its disk is lost."""
     if kind != "gone": power_off()
     kill_all(); time.sleep(.5); ours.reboot()
 
 
 def come_back(kind, ours):
     if kind == "gone": host(f"rm -rf {LAYERS}/*")
-    else: host(f"for i in 1 2 3 4 5 6 7 8; do umount {KEEP} && break; fuser -km {KEEP}; sleep .5; done; mount {SOURCE} {KEEP}")
+    else:
+        apart = os.path.ismount(HOME)
+        if apart: must(f"umount {HOME}")
+        host(f"for i in 1 2 3 4 5 6 7 8; do umount {KEEP} && break; fuser -km {KEEP}; sleep .5; done"); must(f"mount {SOURCE} {KEEP}")
+        if apart: one_disk()
     mended = ours.mend() if ours.on else ""
-    host(f"systemctl start {UNITS}"); trim(); return mended
+    must(f"systemctl start {UNITS}"); trim()
+    return mended
 
 
 def trim():
@@ -83,9 +111,11 @@ def trim():
     print(host(f"fstrim {KEEP}; df -h --output=avail / | tail -1"), "free on this server", flush=True)
 
 
-def storage_said(what, last=5):
-    lines = host(f"journalctl -u virtax-storage -n 200 --no-pager -o cat | grep -E '{what}' | tail -{last} | cut -c1-420")
-    return re.sub(r"\x1b\[[0-9;]*m", "", lines)
+def pool(delay):
+    """The pool answers so many ms later from now on. Notes how long a synced write to it takes then."""
+    if not os.path.exists("/dev/mapper/far"): return
+    said = must(f"bash prove/far.sh {delay}"); print(said, flush=True)
+    if took := re.search(r"takes ([\d.]+) ms", said): ABOUT["a_synced_write_to_the_pool_ms"] = float(took[1])
 
 
 def pool_said():
@@ -93,9 +123,26 @@ def pool_said():
     return host("journalctl -u virtax-storage --no-pager -o cat | grep -E 'waits for room in the pool|segments free' | tail -2 | cut -c1-400")
 
 
-def standing():
-    """Where every thread of the storage server, the worker and ours stands."""
+def roomy():
+    """A pool that is full makes writes wait and loses more with plain virtax: nothing that is measured then counts."""
+    if said := pool_said(): raise RuntimeError(f"the pool has too little room: {said}")
+
+
+def by_turns(times):
+    """Plain virtax and aftersync in turns, and each of them first as often as the other."""
+    return [(k, on) for k in range(times) for on in ((False, True) if k % 2 == 0 else (True, False))]
+
+
+def storage_said(what, last=5):
+    lines = host(f"journalctl -u virtax-storage -n 200 --no-pager -o cat | grep -E '{what}' | tail -{last} | cut -c1-420")
+    return re.sub(r"\x1b\[[0-9;]*m", "", lines)
+
+
+def went_wrong(error):
+    """Notes that an experiment did not get to its end, and where everybody stood."""
+    import traceback
+    traceback.print_exception(error); rec("FAILED", repr(error)[:1500])
+    print(host(f"tail -n 40 /tmp/aftersync.log; {OURS} status; vx machine list; systemctl --no-pager --plain list-units 'virtax*' 'aftersync*'; "
+               "journalctl -u aftersync -u virtax-storage -u virtax-worker -u virtax-control -p warning -n 40 --no-pager -o cat | cut -c1-400"))
     print(host("""for p in $(pgrep -f 'virtax-worker|virtax-vmm|aftersync run'); do echo "== $p $(tr '\\0' ' ' </proc/$p/cmdline | cut -c1-90)";
-      for t in /proc/$p/task/*; do w=$(cat $t/wchan); s=$(awk '/^State/{print $2}' $t/status); case "$w" in futex_*|ep_poll|do_epoll*|hrtimer*|0) [ $s = D ] || continue;; esac; echo "$s $(cat $t/comm) $w: $(head -6 $t/stack | sed 's/.*\\] //; s/+.*//' | tr '\\n' ' ')"; done; done | cut -c1-260 | head -120"""))
-    print("the pool:", pool_said())
-    print(host(f"for p in $(pgrep -f 'aftersync run'); do grep -l fanotify /proc/$p/fdinfo/* | xargs cat; done | head -40; {OURS} status; tail -n 15 /tmp/aftersync.log; dmesg | tail -20"))
+      for t in /proc/$p/task/*; do w=$(cat $t/wchan); s=$(awk '/^State/{print $2}' $t/status); case "$w" in futex_*|ep_poll|do_epoll*|hrtimer*|0) [ $s = D ] || continue;; esac; echo "$s $(cat $t/comm) $w"; done; done | cut -c1-200 | head -60; dmesg | tail -15"""))

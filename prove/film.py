@@ -8,12 +8,11 @@ from node import *
 from pg import *
 from vx import vx
 
-OUT, KIND, LONG = sys.argv[1], sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 6
-FAR, takes = os.environ.get("FAR"), {}
+OUT, KIND, LONG, takes = sys.argv[1], sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 6, {}
 
 
 def one(on):
-    reached(); ours = Ours(on); path = f"/tmp/film-{int(on)}.tsv"; clients = load(path); began, seen, over = time.monotonic(), [], threading.Event()
+    fresh(); reached(); ours = Ours(on); path = f"/tmp/film-{int(on)}.tsv"; clients = Load(path); began, seen, over = time.monotonic(), [], threading.Event()
 
     def look():
         while not over.is_set():
@@ -24,14 +23,14 @@ def one(on):
     if on: watcher.start()
     time.sleep(LONG); copied = None
     if KIND == "copy": copied = time.monotonic() - began; vx("machine", "capture", M, "--name", f"film{int(on)}")
-    over.set(); died = time.monotonic() - began; die(KIND, ours); stop(clients)
+    over.set(); died = time.monotonic() - began; die(KIND, ours); clients.stop()
     if on: watcher.join()
     back = time.monotonic(); mended = come_back(KIND, ours); ready(); there = rows(); r = after(path)
-    takes["with aftersync" if on else "plain virtax"] = dict(kind=KIND, copied_s=copied, died_s=died, back_s=round(time.monotonic() - back, 1), told=r["told"], gone=r["gone"], sound=sound(), mended=mended, held=seen,
-        rows=[[round(at - began, 4), who, n, int((who, n) in there), round(took * 1e3, 2)] for who, n, at, took in told(path)])
-    print(on, {k: v for k, v in takes["with aftersync" if on else "plain virtax"].items() if k not in ("rows", "held")}, len(seen), flush=True); q("truncate t"); time.sleep(1.5)
+    first = min(who for who, *_ in told(path)); takes[WITH if on else PLAIN] = dict(kind=KIND, copied_s=copied, died_s=died, back_s=round(time.monotonic() - back, 1), told=r["told"], gone=r["gone"], sound=sound(), mended=mended, held=seen,
+        rows=[[round(at - began, 4), who - first, n, int((who, n) in there), round(took * 1e3, 2)] for who, n, at, took in told(path)])
+    print(on, {k: v for k, v in takes[WITH if on else PLAIN].items() if k not in ("rows", "held")}, len(seen), flush=True)
 
 
-if FAR: time.sleep(8); print(host(f"bash prove/far.sh {FAR}"))
+one_disk(); time.sleep(8); pool(os.environ.get("FAR") or 0)
 for on in (False, True): one(on)
 json.dump(takes, open(OUT, "w"))

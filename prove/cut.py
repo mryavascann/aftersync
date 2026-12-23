@@ -1,46 +1,55 @@
 """The server dies while eight clients add rows. How many rows had a client been told of that are not there afterwards?
 
-cut.py OUT ROUND...: a ROUND is KIND[+aftersync]xN, and KIND is how the server dies:
-  power    what was not synced to its disk is gone, as when the power goes
-  quiet    the same, when nothing was being written and the pool had all
-  gone     its disk is gone with it: only the pool is left
-  copy     as power, right after a copy of the machine was taken
-  service  only the storage server dies, and is started again
+cut.py OUT KINDxN...: every KIND is done N times with plain virtax and N times with aftersync, by turns. How the server dies:
+  gone     with all it had of its machines' disks: only the pool is left, and what the control node knows
+  power    what was not synced to its disk is lost
+  copy     the same, right after a copy of the machine was taken
+  quiet    the same, when nothing was being written any more and the pool had all
+  alone    as gone, while aftersync's own program was dead already; with aftersync only
 Run it on a server that has one virtax node and nothing else: node.sh makes one."""
-import os, re, sys, time, traceback
+import re, sys, time
 
+from logs import behind
 from node import *
 from pg import *
-from vx import RES, ex, rec, save, vx
+from vx import end, rec, vx
 
-OUT, ROUNDS = sys.argv[1], sys.argv[2:]
-FAR = os.environ.get("FAR")
+ROUNDS = [re.fullmatch(r"(\w+?)x(\d+)", r).groups() for r in sys.argv[2:]]
+KEPT = dict(told="told", gone="told and gone", sound="the table and its index are whole", behind_kib="KiB the pool did not have when it died",
+            back_ms="how far back the loss goes, ms", a_second="rows a second", wait_ms="a client waits, ms", back_s="until the database takes connections again, s")
+
+
+def all_in_the_pool(limit=60):
+    """Until the pool has all, and has had it for a second. A database goes on writing for itself now and then."""
+    began = since = time.time()
+    while time.time() - since < 1:
+        if behind(): since = time.time()
+        if time.time() - began > limit: raise RuntimeError(f"the pool still lacks {behind()} KiB")
+        time.sleep(.02)
 
 
 def one(kind, on, k):
-    reached(); ours = Ours(on); path = f"/tmp/{kind}{int(on)}{k}.tsv"; clients = load(path); time.sleep(3 + k * .37)
-    if kind == "service":
-        up = lambda: ex(M, "cat", "/proc/sys/kernel/random/boot_id").strip(); was = up()
-        host("systemctl kill -s KILL virtax-storage.service"); time.sleep(8); stop(clients); r = after(path) | dict(same_machine=up() == was); ours.kill()
-        host(f"{OURS} off"); print(kind, on, k, r, flush=True); q("truncate t"); return r
+    fresh(); reached(); ours, path = Ours(on), f"/tmp/{kind}{int(on)}{k}.tsv"
+    clients = Load(path); time.sleep(3 + k * .37)
     if kind == "copy": vx("machine", "capture", M, "--name", f"p{int(on)}{k}")
-    if kind == "quiet": stop(clients); time.sleep(1.5)
-    gates = ours.gates()
-    die(kind, ours); stop(clients); mended = come_back(kind, ours)
-    back = ready(); r = after(path) | dict(back_s=back, sound=sound())
-    print(kind, "aftersync" if on else "plain", k, r, "\n ", gates, "\n ", mended, flush=True)
-    print(" ", storage_said("read back from|not served|frozen|sealed"), flush=True)
-    q("truncate t"); time.sleep(1.5); return r
+    if kind == "alone": ours.kill(); time.sleep(1)
+    clients.all_answered()
+    if kind == "quiet": clients.stop(); all_in_the_pool()
+    left, gates, how = behind(), ours.gates() if kind != "quiet" else "", "gone" if kind in ("gone", "alone") else "power"
+    die(how, ours); clients.stop(); mended = come_back(how, ours); back = ready()
+    r = after(path) | dict(back_s=back, sound=sound(), behind_kib=left)
+    print(kind, WITH if on else PLAIN, k, r, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|not served|sealed"), flush=True)
+    roomy(); return r
 
 
-if FAR: time.sleep(8); print(host(f"bash prove/far.sh {FAR}"))     # only now: what the image took to upload is over
+good, found = True, {}
 try:
-    for r in ROUNDS:
-        kind, on, n = re.fullmatch(r"(\w+?)(\+aftersync)?x(\d+)", r).groups(); rs = [one(kind, bool(on), k) for k in range(int(n))]
-        name = f"{kind}, {'with aftersync' if on else 'plain virtax'}: "
-        rec(name + "told", [r["told"] for r in rs]); rec(name + "told and gone", [r["gone"] for r in rs]); rec(name + "the database is sound", [r.get("sound") for r in rs])
-        rec(name + "how far back the loss goes, ms", [r["back_ms"] for r in rs]); rec(name + "rows a second, a client waits ms", [[r["a_second"], r["wait_ms"]] for r in rs])
-except Exception as e:
-    traceback.print_exc(); rec("FAILED", repr(e)[:1500]); print(host(f"tail -n 40 /tmp/aftersync.log; {OURS} status; vx machine list; systemctl --no-pager --plain list-units 'virtax*'; journalctl -u virtax-storage -u virtax-worker -u virtax-control -p warning -n 40 --no-pager -o cat | cut -c1-400"))
-print(host("tail -n 25 /tmp/aftersync.log")); save(OUT)
-sys.exit("FAILED" in RES)
+    one_disk(); time.sleep(8); pool(os.environ.get("FAR") or 0)     # only now: what the image took to upload is over
+    for kind, times in ROUNDS:
+        for k, on in by_turns(int(times)):
+            if kind == "alone" and not on: continue
+            side = WITH if on else PLAIN; r = one(kind, on, k); found.setdefault((kind, side), []).append(r)
+            for what, name in KEPT.items(): rec(f"{kind}, {side}: {name}", [x[what] for x in found[kind, side]])
+            if on: good &= r["gone"] == 0 and r["sound"] == "yes"
+except Exception as e: went_wrong(e)
+print(host("tail -n 25 /tmp/aftersync.log")); end(good)

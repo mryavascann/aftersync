@@ -8,11 +8,13 @@ host, port, sessions, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys
 rows = int(sys.argv[5]) if len(sys.argv) > 5 else 1
 MANY = "do $$ begin for i in %d..%d loop insert into t values (%d, i); commit; end loop; end $$"
 told, lock = open(out, "w", buffering=1), threading.Lock()
+# No row is ever written twice, whatever a disk goes back to: every run of this has names of its own.
+FIRST = int(time.time())
 
 
 def session(who):
     c = psycopg.connect(host=host, port=port, user="postgres", dbname="postgres", autocommit=True, connect_timeout=10)
-    n = c.execute("select coalesce(max(n), 0) from t where who = %s", (who,)).fetchone()[0]
+    n = 0
     while True:
         n += rows
         asked = time.monotonic()
@@ -32,6 +34,6 @@ def run(who):
         print(who, type(e).__name__, str(e).splitlines()[0], flush=True)
 
 
-threads = [threading.Thread(target=run, args=(who,), daemon=True) for who in range(sessions)]
+threads = [threading.Thread(target=run, args=(FIRST + i,), daemon=True) for i in range(sessions)]
 for t in threads: t.start()
 for t in threads: t.join()

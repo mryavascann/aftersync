@@ -3,7 +3,7 @@ another host set keys and write down each that was answered; the server and its 
 
 keys.py OUT [ROUNDS]
 keys.py client HOST PORT OUT     one client's process, eight connections"""
-import json, os, socket, sys, threading, time, traceback
+import json, os, socket, sys, threading, time
 
 
 class Redis:
@@ -51,11 +51,13 @@ if sys.argv[1] == "count": count(*sys.argv[2:5])
 if sys.argv[1] in ("client", "count"): sys.exit()
 
 import subprocess
-from node import *
-from vx import RES, boot, ex, rec, save, vx
 
-OUT, ROUNDS, FAR = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 3, os.environ.get("FAR")
-HOST, OUTSIDE = os.environ["VIRTAX_API"], ["ip", "netns", "exec", "clients", sys.executable, "prove/keys.py"]
+from logs import behind
+from node import *
+from vx import boot, end, ex, rec, vx
+
+ROUNDS, HOST = int(sys.argv[2]) if len(sys.argv) > 2 else 3, os.environ["VIRTAX_API"]
+OUTSIDE = ["ip", "netns", "exec", "clients", sys.executable, "prove/keys.py"]
 
 
 def answers(limit=90):
@@ -67,26 +69,28 @@ def answers(limit=90):
     raise RuntimeError(f"no answer: {last.stderr[-300:]} " + host(f"timeout 5 vx machine logs {M} | tail -20"))
 
 
-def round_(on, k):
-    answers(); ours = Ours(on); path = f"/tmp/keys-{int(on)}{k}.tsv"; p = subprocess.Popen([*OUTSIDE, "client", HOST, PORT, path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    time.sleep(4 + k * .37)
-    if p.poll() is not None: raise RuntimeError("the clients stopped before the server died: " + p.stdout.read().decode()[-400:])
-    gates = ours.gates(); die("gone", ours); p.kill(); come_back("gone", ours); answers()
-    r = subprocess.run([*OUTSIDE, "count", HOST, PORT, path], capture_output=True, text=True); print(gates, r.stderr[-300:], flush=True); r = json.loads(r.stdout)
-    ex(M, "redis-cli", "flushall"); time.sleep(1.5); return r
+def one(on, k):
+    ex(M, "redis-cli", "flushall"); answers(); time.sleep(1); ours, path = Ours(on), f"/tmp/keys-{int(on)}{k}.tsv"
+    clients = subprocess.Popen([*OUTSIDE, "client", HOST, PORT, path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT); time.sleep(4 + k * .37)
+    lately = {line.split("\t")[0] for line in open(path).readlines()[-200:]}
+    if clients.poll() is not None or len(lately) != 8: raise RuntimeError(f"only {len(lately)} of 8 clients are answered")
+    left, gates = behind(), ours.gates(); die("gone", ours); clients.kill(); come_back("gone", ours); answers()
+    r = json.loads(must(" ".join([*OUTSIDE, "count", HOST, PORT, path]))) | dict(behind_kib=left)
+    print(WITH if on else PLAIN, k, r, "\n ", gates, flush=True); roomy(); return r
 
 
+good, found = True, {PLAIN: [], WITH: []}
 try:
-    open("/tmp/none.tsv", "w").write("0\t0\t0\t0\n0\t0\t1\t0\n")
+    with open("/tmp/none.tsv", "w") as f: f.write("0\t0\t0\t0\n0\t0\t1\t0\n")
     disk, net = boot("docker.io/library/redis:8-alpine", "keys"), vx("network", "create", "--name", "n-keys")["id"]
-    M = vx("machine", "create", disk, "--name", "keys", "--net", f"eth0={net}", "--memory", "512M", "--wait", "--", "redis-server", "--appendonly", "yes", "--appendfsync", "always", "--save", "", "--protected-mode", "no")["id"]
-    PORT = str(vx("port", "allocate", "ports", "tcp", "--to", f"{M}:eth0:6379")["port"]); answers(); ex(M, "sync"); time.sleep(8)
-    if FAR: print(host(f"bash prove/far.sh {FAR}"))
+    M = vx("machine", "create", disk, "--name", "keys", "--net", f"eth0={net}", "--memory", "512M", "--wait", "--",
+           "redis-server", "--appendonly", "yes", "--appendfsync", "always", "--save", "", "--protected-mode", "no")["id"]
+    PORT = str(vx("port", "allocate", "ports", "tcp", "--to", f"{M}:eth0:6379")["port"]); answers(); ex(M, "sync"); one_disk(); time.sleep(8); pool(os.environ.get("FAR") or 0)
     print({k: ex(M, "redis-cli", "config", "get", k).split() for k in ("appendonly", "appendfsync", "dir")})
-    for on, name in ((True, "with aftersync"), (False, "plain virtax")):
-        rs = [round_(on, k) for k in range(ROUNDS)]
-        for what in ("told", "gone", "a_second", "wait_ms"): rec(f"redis, the server and its disk gone, {name}: {what}", [r[what] for r in rs])
-except Exception as e:
-    traceback.print_exc(); rec("FAILED", repr(e)[:1500]); print(host(f"tail -n 30 /tmp/aftersync.log; {OURS} status; vx machine list"))
-save(OUT)
-sys.exit("FAILED" in RES)
+    for k, on in by_turns(ROUNDS):
+        side = WITH if on else PLAIN; r = one(on, k); found[side].append(r)
+        for what, name in dict(told="told", gone="told and gone", behind_kib="KiB the pool did not have when it died", a_second="keys a second", wait_ms="a client waits, ms").items():
+            rec(f"redis, {side}: {name}", [x[what] for x in found[side]])
+        if on: good &= r["gone"] == 0
+except Exception as e: went_wrong(e)
+end(good)
