@@ -7,9 +7,11 @@ cut.py OUT KINDxN...: every KIND is done N times with plain virtax and N times w
   quiet    the same, when nothing was being written any more and the pool had all
   alone    as gone, while aftersync's own program was dead already; with aftersync only
   stuck    as power, while the pool did not answer and the machine's disk was copied twice; the pool answers again afterwards
+  whole    as copy, in the moment when the pool has the copied layer whole and this server's disk may not; all of the disk is read
+           afterwards, 200 MB are written, and the power goes once more; with aftersync only
   off      as power, 4 s after aftersync was switched off: not more may be gone than with plain virtax
 Run it on a server that has one virtax node and nothing else: node.sh makes one."""
-import os, re, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 
 from logs import behind
 from node import *
@@ -17,6 +19,7 @@ from pg import *
 from vx import end, rec, vx
 
 ROUNDS = [re.fullmatch(r"(\w+?)x(\d+)", r).groups() for r in sys.argv[2:]]
+LISTING = "virtax-control --config /etc/virtax/control.toml layers"
 KEPT = dict(told="told", gone="told and gone", sound="the table and its index are whole", behind_kib="KiB the pool did not have when it died",
             back_ms="how far back the loss goes, ms", a_second="rows a second", wait_ms="a client waits, ms", back_s="until the database takes connections again, s")
 
@@ -30,12 +33,41 @@ def all_in_the_pool(limit=60):
         time.sleep(.02)
 
 
+def whole_there_and_open_here(name, limit=20):
+    """Takes copies until there is one whose frozen layer the pool has whole, before it was synced here."""
+    for n in range(8):
+        before = set(json.load(open(f"{HOME}/open.json"))["layers"]); began = time.time()
+        vx("machine", "capture", M, "--name", f"{name}{n}")
+        while time.time() - began < limit:
+            here = json.load(open(f"{HOME}/open.json"))["layers"]
+            frozen = [x.split("\t")[0].replace(".", "%2e") for x in must(LISTING).splitlines() if re.search(r"\tfrozen\tyes\t", x)]
+            if found := [(x, here[x]) for x in before & set(frozen) if here.get(x) in ("open", "begun")]: return found
+            if any(here.get(x) == "synced" for x in before): break
+    raise RuntimeError("the pool never had a layer whole before it was synced here")
+
+
+def once_more(ours, path):
+    """Reads all of the disk, writes more, and dies again. What the clients were told of before is still there, and now as well."""
+    read = ex(M, "sh", "-c", "cat /dev/vda | wc -c", timeout=300).strip()
+    ours.start(); reached(); clients = Load(f"{path}2"); time.sleep(1)
+    ex(M, "sh", "-c", "dd if=/dev/urandom of=/var/lib/postgresql/more bs=1M count=200 2>/dev/null && sync"); began = time.time()
+    while True:
+        time.sleep(1)
+        try: clients.all_answered(); break
+        except RuntimeError:
+            if time.time() - began > 60: raise
+    die("power", ours); clients.stop(); print("again:", read, "bytes read;", come_back("power", ours)); ready()
+    first, second = after(path), after(f"{path}2")
+    return dict(told=first["told"] + second["told"], gone=first["gone"] + second["gone"], sound=sound())
+
+
 def one(kind, on, k):
     fresh(); reached(); ours, path = Ours(on), f"/tmp/{kind}{int(on)}{k}.tsv"
     clients = Load(path); time.sleep(3 + k * .37)
     if kind == "copy": vx("machine", "capture", M, "--name", f"p{int(on)}{k}")
     if kind == "alone": ours.kill(); time.sleep(1)
     clients.all_answered()
+    if kind == "whole": print("whole in the pool, and here:", whole_there_and_open_here(f"w{k}"))
     if kind == "quiet": clients.stop(); all_in_the_pool()
     copies = []
     if kind == "stuck":
@@ -45,12 +77,13 @@ def one(kind, on, k):
     if kind == "off":
         if on: ours.kill(); must(f"{OURS} off")
         time.sleep(4)
-    left, gates, how = behind(), ours.gates() if kind != "quiet" else "", "gone" if kind in ("gone", "alone") else "power"
+    left, gates, how = behind(), ours.gates() if kind not in ("quiet", "whole") else "", "gone" if kind in ("gone", "alone") else "power"
     die(how, ours); clients.stop(); [c.kill() for c in copies]
     if copies: pool(os.environ["FAR"])
     mended = come_back(how, ours); back = ready()
     r = after(path) | dict(back_s=back, sound=sound(), behind_kib=left)
     print(kind, WITH if on else PLAIN, k, r, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|not served|sealed"), flush=True)
+    if kind == "whole": r |= once_more(ours, path)
     copies or roomy(); return r
 
 
@@ -59,7 +92,7 @@ try:
     one_disk(); time.sleep(8); pool(os.environ.get("FAR") or 0)     # only now: what the image took to upload is over
     for kind, times in ROUNDS:
         for k, on in by_turns(int(times)):
-            if kind == "alone" and not on: continue
+            if kind in ("alone", "whole") and not on: continue
             side = WITH if on else PLAIN; r = one(kind, on, k); found.setdefault((kind, side), []).append(r)
             for what, name in KEPT.items(): rec(f"{kind}, {side}: {name}", [x[what] for x in found[kind, side]])
             if on and kind != "off": good &= r["gone"] == 0 and r["sound"] == "yes"
