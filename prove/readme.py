@@ -36,11 +36,11 @@ def middle(xs): return sorted(xs)[len(xs) // 2]
 
 # How the server died, and what the results call it; and where the pool was in the deaths that the first table has. The others are below it.
 LOST, WHOLE = "(told|told and gone|the table and its index are whole)", "the table and its index are whole"
-DEATHS = {"gone": "Disk lost", "store": "All of the storage server's directory lost, and virtax then told to go on from the pool", "silent": "Disk lost, when the pool had not answered for 3 s", "power": "Power cut", "copy": "Power cut, right after the disk was copied", "quiet": "Power cut, one second after the pool had everything",
+DEATHS = {"gone": "Disk lost", "store": "All of the storage server's directory lost, and virtax then told to go on from the pool", "silent": "Disk lost, when the pool had not answered for 3 s", "power": "Power cut", "copy": "Power cut, right after the machine was captured", "quiet": "Power cut, one second after the pool had everything",
           "alone": "Disk lost, with aftersync's own program killed before", "a database on two disks": "Disk lost, with the database on two disks", "the pool silent for 8 s, then the server gone": "Disk lost, when the pool had not answered for 8 s",
           "stuck": "Power cut, when the pool had not answered for 6 s and the disk was copied twice meanwhile",
           "whole": "Two power cuts: before the first the disk is copied twice, the pool does not answer and aftersync's program is killed; after it all of the disk is read and more is written", "redis": "Disk lost, with Redis (`appendfsync always`) in place of Postgres", "gitea": "Disk lost, with Gitea in place of Postgres, and issues in place of rows"}
-FIRST = [("gone", FAR), ("silent", FAR), ("power", FAR), ("copy", FAR), ("quiet", NEAR)]
+FIRST = [("gone", FAR), ("silent", FAR), ("power", FAR), ("copy", FAR)]
 AWAY = {NEAR: "beside the server", FAR: "10 ms away"}
 
 
@@ -70,7 +70,7 @@ def picture():
     for path, r in found.items():
         if PLAIN in r and "rows" in r[PLAIN]:
             a, b = r[PLAIN], r[WITH]
-            return (f"One death on each side: the pool beside the server stops answering, and {a['died_s'] - a['silenced_s']:.0f} s later the server's disk is lost. Plain virtax went on acknowledging rows and lost {a['gone']:,} of {a['told']:,}. "
+            return (f"One death on each side: the pool beside the server stops answering, and {a['died_s'] - a['silenced_s']:.0f} s later the server dies with every layer it kept on its own disk. Plain virtax went on acknowledging rows and lost {a['gone']:,} of {a['told']:,}. "
                     f"With aftersync the clients waited, and none of {b['told']:,} was lost, although its own program had been killed {b['died_s'] - b['killed_s']:.1f} s before ([every row](prove/{'/'.join(path.replace(os.sep, '/').split('/')[-3:])})).")
     return ""
 
@@ -80,8 +80,12 @@ def more(): return lost([(kind, pool) for kind in DEATHS for pool in (FAR, NEAR)
 
 
 def total():
+    """Says as well which of the workflow's experiments did not end: what they would have shown is in none of these numbers."""
     ours = [c for (_, _, side), c in deaths().items() if side == WITH]
-    return f"With aftersync the server died {sum(len(c['told']) for c in ours)} times in all, in this table and the folded one below, with {sum(sum(c['told']) for c in ours):,} acknowledged rows. None was lost."
+    with open(".github/workflows/prove.yml") as f: jobs = re.findall(r"- \{ name: ([\w-]+)", f.read())
+    missing = [f"`{j}`" for j in jobs if j not in {os.path.basename(os.path.dirname(p)) for p in found}]
+    return (f"In this table and the folded one below, the server died {sum(len(c['told']) for c in ours)} times with aftersync, with {sum(sum(c['told']) for c in ours):,} acknowledged rows. None was lost."
+            + (f" {' and '.join(missing)}, {'one more experiment of the same run' if len(missing) == 1 else 'more experiments of the same run'}, did not finish and {'is' if len(missing) == 1 else 'are'} not in these numbers." if missing else ""))
 
 
 def rates():
@@ -124,7 +128,7 @@ def cost():
     def said(xs):
         if not xs: return "not run"
         a, b = (f"{x:.1f}" if x < 9.95 else f"{x:,.0f}" for x in (min(xs), max(xs))); return a if a == b else f"{a} to {b}"
-    return table([(what, f"{max(1, middle(flushes[app])):.0f}", AWAY[pool], *[said(cell.get((app, pool, side))) for side in (PLAIN, WITH, WAITS)]) for app, what in says.items() for pool in (NEAR, FAR) if (app, pool, WITH) in cell])
+    return table([(what, "1, shared" if middle(flushes[app]) < 1 else f"{middle(flushes[app]):.0f}", AWAY[pool], *[said(cell.get((app, pool, side))) for side in (PLAIN, WITH, WAITS)]) for app, what in says.items() for pool in (NEAR, FAR) if (app, pool, WITH) in cell])
 
 
 def stream():
@@ -151,7 +155,7 @@ def server():
     has = [r["about"]["server"] for r in found.values() if "server" in r["about"]]
     if not has: return ""
     cores, memory = (" or ".join(map(str, sorted({one[what] for one in has}))) for what in ("cores", "memory_gib"))
-    return (f"Every number on this page comes from `prove/`, run on GitHub's hosted runners ({cores} cores, {memory} GiB of memory, nested virtualisation) with virtax {next(iter(made))[1]}. "
+    return (f"Every number on this page comes from `prove/` and `film/`, run on GitHub's hosted runners ({cores} cores, {memory} GiB of memory, nested virtualisation) with virtax {next(iter(made))[1]}. "
             f"The raw results are in `prove/numbers/`{runs()}.")
 
 
