@@ -648,6 +648,18 @@ fn look(keeper: &mut Keeper) -> Duration {
     wait
 }
 
+/// Has the keeper look until something is so. Outside of a test the bell wakes it.
+fn until<T>(keeper: &mut Keeper, what: &str, so: impl Fn() -> Option<T>) -> T {
+    for _ in 0..200 {
+        keeper.pass().unwrap();
+        if let Some(so) = so() {
+            return so;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("not after a second: {what}");
+}
+
 #[test]
 #[ignore = "needs root"]
 fn a_layer_that_the_record_calls_frozen_may_still_be_written() {
@@ -665,8 +677,7 @@ fn a_layer_that_the_record_calls_frozen_may_still_be_written() {
     // The cluster has agreed to a copy. The storage server makes the new layer, and has not sealed the old one yet.
     records.list(&[("dsk_a", &[("lyr_1", "frozen", "no"), ("lyr_2", "live", "-")])]);
     let made = push(&lab.storage.0, "lyr_2", "virtax-orders");
-    look(&mut keeper);
-    assert_eq!(made.recv_timeout(SOON).unwrap(), b"written");
+    assert_eq!(until(&mut keeper, "the new layer is made", || made.try_recv().ok()), b"written");
     lab.storage.push("lyr_2", 4096);
     for _ in 0..20 {
         look(&mut keeper);
@@ -685,15 +696,8 @@ fn a_layer_that_the_record_calls_frozen_may_still_be_written() {
     look(&mut keeper);
     assert!(next.recv_timeout(SOON).is_err());
     lab.storage.push("lyr_1", 16384);
-    for _ in 0..100 {
-        look(&mut keeper);
-        std::thread::sleep(Duration::from_millis(5));
-        if records.state("lyr_1") == Some(Here::Synced) {
-            break;
-        }
-    }
-    assert_eq!(next.recv_timeout(SOON).unwrap(), b"written");
-    assert_eq!(records.state("lyr_1"), Some(Here::Synced));
+    assert_eq!(until(&mut keeper, "the push goes on", || next.try_recv().ok()), b"written");
+    until(&mut keeper, "the old layer is synced", || (records.state("lyr_1") == Some(Here::Synced)).then_some(()));
     lab.kernel = Some(keeper.into_kernel());
 }
 
@@ -762,8 +766,8 @@ fn a_machine_with_more_layers_than_a_gate_can_watch_stops_nobody_else() {
     look(&mut keeper);
     assert!(second.recv_timeout(SOON).is_err());
     lab.storage.push("lyr_00", 8192);
-    look(&mut keeper);
-    assert_eq!(second.recv_timeout(SOON).unwrap().len(), 8192, "the pushes go on, or it would never get better");
+    let brought = until(&mut keeper, "the pushes go on, or it would never get better", || second.try_recv().ok());
+    assert_eq!(brought.len(), 8192);
     for name in &names {
         lab.storage.push(name, 8192);
     }
