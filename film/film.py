@@ -1,9 +1,10 @@
 """One death of the server with plain virtax and one with aftersync, written down moment by moment, for the video: when each row
 was told, which of them are gone, and what the gate was holding.
 
-film.py OUT KIND [SECONDS]: KIND as in cut.py"""
+film.py OUT KIND [SECONDS]: KIND as in cut.py. With `alone` aftersync's program is killed halfway."""
 import json, re, sys, threading, time
 
+from logs import behind
 from node import *
 from pg import *
 from vx import vx
@@ -16,17 +17,16 @@ def one(on):
 
     def look():
         while not over.is_set():
-            at = time.monotonic()
-            if m := re.search(r"^virtax-x\S+\s+(\d+)\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\d+\s+(.*)$", ours.status(), re.M): seen.append([round(at - began, 3), int(m[1]), int(m[2]), sum(map(int, re.findall(r"\((\d+) KiB", m[3])))])
-            time.sleep(.04)
+            at, left = time.monotonic(), behind(); m = re.search(r"^virtax-x\S+\s+(\d+)\s+\S+\s+(\d+)\s", ours.status(), re.M) if on else None
+            seen.append([round(at - began, 3), left, *(map(int, m.groups()) if m else ())]); time.sleep(.03)
     watcher = threading.Thread(target=look)
-    if on: watcher.start()
-    time.sleep(LONG); copied = None
+    watcher.start(); time.sleep(LONG / 2); killed = None
+    if KIND == "alone" and on: killed = time.monotonic() - began; ours.kill()
+    time.sleep(LONG / 2); copied = None
     if KIND == "copy": copied = time.monotonic() - began; vx("machine", "capture", M, "--name", f"film{int(on)}")
-    over.set(); died = time.monotonic() - began; die(KIND, ours); clients.stop()
-    if on: watcher.join()
-    back = time.monotonic(); mended = come_back(KIND, ours); ready(); there = rows(); r = after(path)
-    first = min(who for who, *_ in told(path)); takes[WITH if on else PLAIN] = dict(kind=KIND, copied_s=copied, died_s=died, back_s=round(time.monotonic() - back, 1), told=r["told"], gone=r["gone"], sound=sound(), mended=mended, held=seen,
+    how = "gone" if KIND in ("gone", "alone") else "power"; over.set(); watcher.join(); died = time.monotonic() - began; die(how, ours); clients.stop()
+    back = time.monotonic(); mended = come_back(how, ours); ready(); there = rows(); r = after(path)
+    first = min(who for who, *_ in told(path)); takes[WITH if on else PLAIN] = dict(kind=KIND, copied_s=copied, killed_s=killed, died_s=died, back_s=round(time.monotonic() - back, 1), told=r["told"], gone=r["gone"], sound=sound(), mended=mended, held=seen,
         rows=[[round(at - began, 4), who - first, n, int((who, n) in there), round(took * 1e3, 2)] for who, n, at, took in told(path)])
     print(on, {k: v for k, v in takes[WITH if on else PLAIN].items() if k not in ("rows", "held")}, len(seen), flush=True)
 

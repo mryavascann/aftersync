@@ -9,7 +9,7 @@ from node import *
 from pg import *
 from vx import RES, end, ex, rec, vx
 
-OURS = "/usr/local/bin/aftersync"
+OURS, ASIDE = "/usr/local/bin/aftersync", "/var/lib/virtax/storage/aftersync-aside"
 good = True
 
 
@@ -35,12 +35,12 @@ def step(name, act, settle=3):
     if said: print("   ", str(said).replace("\n", "\n    ")[:1500], flush=True)
 
 
-def set_aside(): return [os.path.join(at, name) for at, names, _ in os.walk(f"{HOME}/aside") for name in names if at != f"{HOME}/aside"]
+def set_aside(): return host(f"ls -d {ASIDE}/*/*").splitlines() if os.path.isdir(ASIDE) else []
 
 
 def left():
     """Whatever of ours is still in the kernel or on the disk."""
-    found = [l for l in host("ls -d /sys/fs/bpf/aftersync /var/lib/aftersync /usr/local/bin/aftersync /etc/systemd/system/*aftersync* 2>/dev/null").splitlines() if l]
+    found = [l for l in host(f"ls -d {ASIDE} /sys/fs/bpf/aftersync /var/lib/aftersync /usr/local/bin/aftersync /etc/systemd/system/*aftersync* 2>/dev/null").splitlines() if l]
     found += re.findall(r"\b(?:as|ab)\d+(?=@)", host("ip -br link"))
     return found + [l for l in host("tc qdisc show; bpftool prog list 2>/dev/null").splitlines() if "aftersync" in l]
 

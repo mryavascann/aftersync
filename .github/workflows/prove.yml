@@ -9,10 +9,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: near, far: "", run: "cut.py out/near.json gonex2 copyx2 powerx2 quietx1 alonex1" }
-          - { name: far, far: 5, run: "cut.py out/far.json gonex2 copyx2 powerx1 alonex1" }
-          - { name: order-near, far: "", run: "order.py out/order-near.json gone@600x2 power@300x2" }
-          - { name: order-far, far: 5, run: "order.py out/order-far.json gone@600x2 power@300x2" }
+          - { name: near, far: "", run: "cut.py out/near.json copyx4 quietx2 powerx2" }
+          - { name: order-far, far: 5, run: "order.py out/order-far.json gone@100x2 power@100x2" }
+          - { name: change, far: 5, old: 0.1.17, run: "change.py out/change.json 0.1.18" }
+          - { name: install, far: "", run: "install.py out/install.json" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:

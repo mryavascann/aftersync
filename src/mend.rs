@@ -40,7 +40,7 @@ pub fn boot() -> anyhow::Result<String> {
     Ok(std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?.trim().to_owned())
 }
 
-/// Where the state is kept, and what was set aside.
+/// Where the state is kept.
 #[derive(Clone, Debug)]
 pub struct Home(PathBuf);
 
@@ -111,7 +111,9 @@ impl Home {
             self.keep(&state)?;
             return Ok(Mended::Nothing("the server was shut down in order"));
         }
-        let aside = self.0.join("aside").join(&state.boot);
+        // Beside the layers and so on the same disk: a layer is moved at once or not at all, however large it is.
+        let kept = aside(layers);
+        let aside = kept.join(&state.boot);
         let noted = std::fs::metadata(self.0.join("open.json"))?.modified()?;
         let mut moved = Vec::new();
         for layer in std::fs::read_dir(layers).with_context(|| layers.display().to_string())? {
@@ -130,14 +132,13 @@ impl Home {
             };
             if short {
                 std::fs::create_dir_all(&aside)?;
-                move_away(&layer.path(), &aside.join(&name))?;
+                std::fs::rename(layer.path(), free(&aside, &name))
+                    .with_context(|| format!("{} cannot be set aside", layer.path().display()))?;
                 moved.push(name);
             }
         }
         moved.sort();
-        for left in
-            std::fs::read_dir(self.0.join("aside")).into_iter().flatten().flatten().filter(|left| left.path() != aside)
-        {
+        for left in std::fs::read_dir(&kept).into_iter().flatten().flatten().filter(|left| left.path() != aside) {
             std::fs::remove_dir_all(left.path())?;
         }
         File::open(layers)?.sync_all()?;
@@ -147,16 +148,20 @@ impl Home {
     }
 }
 
-/// Moves a directory away, onto another disk if it must be.
-fn move_away(from: &Path, to: &Path) -> anyhow::Result<()> {
-    match std::fs::rename(from, to) {
-        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
-            let done = std::process::Command::new("mv").arg("-T").args([from, to]).status()?;
-            ensure!(done.success(), "{} cannot be set aside", from.display());
-            Ok(())
-        }
-        moved => moved.with_context(|| format!("{} cannot be set aside", from.display())),
+/// Where layers are kept that were set aside, until the server dies the next time.
+pub fn aside(layers: &Path) -> PathBuf {
+    layers.with_file_name("aftersync-aside")
+}
+
+/// A name for it that nothing has yet: an earlier start may have been cut short, and what it set aside is not in the way.
+fn free(aside: &Path, name: &str) -> PathBuf {
+    let mut at = aside.join(name);
+    let mut more = 0;
+    while at.symlink_metadata().is_ok() {
+        more += 1;
+        at = aside.join(format!("{name}.{more}"));
     }
+    at
 }
 
 /// Puts all of a frozen layer on this server's own disk.
@@ -234,7 +239,7 @@ mod tests {
             Mended::SetAside(["lyr_live", "lyr_newborn", "lyr_other"].map(str::to_owned).to_vec())
         );
         assert_eq!(server.here(), ["%held", "lyr_frozen", "lyr_image"]);
-        assert_eq!(std::fs::read(server.at.join("home/aside/one/lyr_live/0")).unwrap(), b"lyr_live");
+        assert_eq!(std::fs::read(server.at.join("aftersync-aside/one/lyr_live/0")).unwrap(), b"lyr_live");
         assert_eq!(server.home.mend(&server.layers, "two").unwrap(), Mended::Nothing("the server has not been down"));
     }
 
@@ -242,10 +247,23 @@ mod tests {
     fn a_mend_that_was_cut_short_is_done_again_and_loses_nothing() {
         let server = Server::new("twice", &LAYERS);
         // It died after the first move, before it could note that it was done.
-        std::fs::create_dir_all(server.at.join("home/aside/one")).unwrap();
-        std::fs::rename(server.layers.join("lyr_live"), server.at.join("home/aside/one/lyr_live")).unwrap();
+        std::fs::create_dir_all(server.at.join("aftersync-aside/one")).unwrap();
+        std::fs::rename(server.layers.join("lyr_live"), server.at.join("aftersync-aside/one/lyr_live")).unwrap();
         assert_eq!(server.home.mend(&server.layers, "three").unwrap(), Mended::SetAside(vec!["lyr_other".to_owned()]));
-        assert!(server.at.join("home/aside/one/lyr_live/0").exists());
+        assert!(server.at.join("aftersync-aside/one/lyr_live/0").exists());
+    }
+
+    #[test]
+    fn what_was_set_aside_before_is_not_in_the_way() {
+        let server = Server::new("inway", &LAYERS);
+        let before = server.at.join("aftersync-aside/one/lyr_live");
+        std::fs::create_dir_all(&before).unwrap();
+        std::fs::write(before.join("0"), "before").unwrap();
+        let mended = server.home.mend(&server.layers, "two").unwrap();
+        assert_eq!(mended, Mended::SetAside(["lyr_live", "lyr_other"].map(str::to_owned).to_vec()));
+        assert_eq!(std::fs::read(before.join("0")).unwrap(), b"before");
+        assert_eq!(std::fs::read(server.at.join("aftersync-aside/one/lyr_live.1/0")).unwrap(), b"lyr_live");
+        assert_eq!(server.here(), ["lyr_frozen"]);
     }
 
     #[test]
@@ -254,7 +272,7 @@ mod tests {
         server.home.mend(&server.layers, "two").unwrap();
         std::fs::create_dir_all(server.layers.join("lyr_live")).unwrap();
         assert_eq!(server.home.mend(&server.layers, "three").unwrap(), Mended::SetAside(vec!["lyr_live".to_owned()]));
-        assert!(!server.at.join("home/aside/one").exists(), "only the last ones are kept");
+        assert!(!server.at.join("aftersync-aside/one").exists(), "only the last ones are kept");
     }
 
     #[test]

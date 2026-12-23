@@ -54,7 +54,7 @@ class Ours:
 
     def mend(self):
         other_boot()
-        return host(f"{OURS} mend") if os.path.exists(f"{HOME}/open.json") else ""
+        return must(f"{OURS} mend")
 
 
 def other_boot():
@@ -62,7 +62,7 @@ def other_boot():
     path = f"{HOME}/open.json"
     if not os.path.exists(path): return
     at, state = os.stat(path), json.load(open(path))
-    state["boot"] = "the boot before"
+    state["boot"] = f"a boot that ended {time.time_ns()}"
     with open(path, "w") as f: json.dump(state, f)
     os.utime(path, ns=(at.st_atime_ns, at.st_mtime_ns))
 

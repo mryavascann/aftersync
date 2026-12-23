@@ -56,8 +56,8 @@ def one(number, kind, on, ms):
     changed = time.monotonic() - asked; time.sleep(ms / 1e3); writer.goes_on()
     in_new, left, gates = records(f"{LAYERS}/{new[0]}", number, RECORDS), behind(), ours.status()
     die(kind, ours); confirmed = writer.last; writer.p.kill(); copy.kill(); mended = come_back(kind, ours); ready()
-    missing, last, there = map(int, ex(M, "sh", "-c", BRING, "sh", "read", DISK, str(number), str(RECORDS), inp=ORDERED, timeout=100).split())
-    r = dict(counts=0 <= missing < min(in_new), later_without_earlier=there - missing if missing >= 0 else 0, first_missing=missing, last_there=last, there=there, confirmed=confirmed + 1,
+    *stretches, (missing, last, there) = [[int(n) for n in line.split()] for line in ex(M, "sh", "-c", BRING, "sh", "read", DISK, str(number), str(RECORDS), inp=ORDERED, timeout=100).splitlines()]
+    r = dict(counts=0 <= missing < min(in_new), later_without_earlier=there - missing if missing >= 0 else 0, first_missing=missing, last_there=last, there=there, stretches=stretches[:60], confirmed=confirmed + 1,
              new_layer_from=min(in_new), new_layer_records=len(in_new), behind_kib=left, layer_changed_after_ms=round(changed * 1e3))
     print(kind, WITH if on else PLAIN, ms, "ms", r, new, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|sealed", 6), flush=True)
     roomy(); vx("disk", "remove", (copy.stdout.read().split() or ["-"])[-1], check=False, js=False); return r

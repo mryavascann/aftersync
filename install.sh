@@ -15,7 +15,7 @@ if [ "${1:-}" = remove ]; then
   systemctl daemon-reload
   systemctl stop aftersync.service aftersync-mend.service 2>/dev/null || true
   [ ! -x "$BIN" ] || "$BIN" off
-  rm -f "$BIN" "$UNITS/aftersync.service" "$UNITS/aftersync-mend.service"; systemctl daemon-reload; rm -rf /var/lib/aftersync
+  rm -f "$BIN" "$UNITS/aftersync.service" "$UNITS/aftersync-mend.service"; systemctl daemon-reload; rm -rf /var/lib/aftersync /var/lib/virtax/storage/aftersync-aside
   say "aftersync is gone; what machines say leaves at once again"; exit 0
 fi
 

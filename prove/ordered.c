@@ -1,5 +1,6 @@
 /* Writes numbered records to a disk. Each is written and flushed, and only when the disk has confirmed both does the next one
- * follow. Says every number it had confirmed; and later, which records are there.
+ * follow. Says every number it had confirmed; and later, which records are there: every stretch of them, first and last, and then
+ * the first that is missing, the last that is there, and how many are.
  *   ordered write DEVICE ROUND RECORDS
  *   ordered read DEVICE ROUND RECORDS
  * A disk that lost its last writes has the first records and not the last ones. One that has a later record and not an earlier
@@ -39,11 +40,19 @@ int main(int arguments, char **given)
 		int whole = 1;
 		for (int i = 0; i < WORDS; i++)
 			whole &= record[i] == (i % 2 ? n : round);
-		if (whole)
-			last_there = n, there++;
-		else if (first_missing < 0)
+		if (!whole && first_missing < 0)
 			first_missing = n;
+		if (!whole)
+			continue;
+		if (last_there != (long long)n - 1 || !there) {
+			if (there)
+				printf("%lld\n", last_there);
+			printf("%llu ", (unsigned long long)n);
+		}
+		last_there = n, there++;
 	}
+	if (there)
+		printf("%lld\n", last_there);
 	if (!writes)
 		printf("%lld %lld %lld\n", first_missing, last_there, there);
 	return 0;
