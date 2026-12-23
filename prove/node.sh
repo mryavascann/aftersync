@@ -82,5 +82,8 @@ start=$(date +%s)
 ./virtax-install up cluster.toml
 echo "up took $(( $(date +%s) - start )) s"
 key=$(cat .virtax-state/api-key)
-[ -n "${GITHUB_ENV:-}" ] && { echo "::add-mask::$key"; printf 'VIRTAX_API=%s\nVIRTAX_API_KEY=%s\nHOST_ADDRESS=%s\n' "$address" "$key" "$address" >> "$GITHUB_ENV"; }
+# How the node is reached goes into the file KEEP_IN names, and the key is not said. Without it, on a runner, into the runner's own, whose log is told to hide the key.
+into=${KEEP_IN:-${GITHUB_ENV:-}}
+[ -n "${KEEP_IN:-}" ] || [ -z "$into" ] || echo "::add-mask::$key"
+[ -z "$into" ] || printf 'VIRTAX_API=%s\nVIRTAX_API_KEY=%s\nHOST_ADDRESS=%s\n' "$address" "$key" "$address" >> "$into"
 VIRTAX_API=$address VIRTAX_API_KEY=$key vx node list

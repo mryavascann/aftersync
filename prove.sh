@@ -19,7 +19,7 @@ fi
 state=$HOME/.aftersync-proves
 if [ ! -f "$state" ]; then
   mountpoint -q /var/lib/virtax-pool || sudo bash prove/far.sh make     # the pool has a disk of its own, that answers later, or for a while not at all
-  GITHUB_ENV=$state WAN=1 OWN=1 POOL_FILE=/var/lib/virtax-pool/pool.img POOL=20GiB bash prove/node.sh; chmod 600 "$state"; sudo touch /var/lib/virtax/.aftersync-proves
+  KEEP_IN=$state WAN=1 OWN=1 POOL_FILE=/var/lib/virtax-pool/pool.img POOL=20GiB bash prove/node.sh; chmod 600 "$state"; sudo touch /var/lib/virtax/.aftersync-proves
 fi
 set -a; . "$state"; set +a
 run() { sudo env FAR=5 PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" PYTHONPATH=prove python3 "prove/$1" "out/$2.json" "${@:3}" >"out/$2.log" 2>&1 || { tail -40 "out/$2.log"; exit 1; }; }
