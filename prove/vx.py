@@ -50,6 +50,7 @@ PATH = sys.argv[1] if sys.argv[1:] and sys.argv[1].endswith(".json") else None
 ABOUT = dict(
     commit=_said("git -c safe.directory='*' rev-parse --short HEAD"),
     virtax=_said("grep -hm1 ^version /home/${SUDO_USER:-nobody}/one/cluster.toml | cut -d'\"' -f2"),
+    server=dict(cores=os.cpu_count(), memory_gib=round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30) if hasattr(os, "sysconf") else None),
     run=os.environ.get("GITHUB_RUN_ID"), asked=sys.argv[2:], began=time.strftime("%F %T", time.gmtime()), ended=False)
 RES = dict(about=ABOUT)
 

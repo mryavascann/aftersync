@@ -2,7 +2,7 @@
 kept its promise, and that were all made of one state of this repository; and leaves no table without them.
 
 readme.py NUMBERS: a directory with the results of every job, as the workflow leaves them"""
-import glob, json, re, sys
+import glob, json, os, re, subprocess, sys
 
 PLAIN, WITH, README = "plain virtax", "with aftersync", "README.md"
 found = {}
@@ -11,6 +11,9 @@ for path in sorted(glob.glob(f"{sys.argv[1]}/**/*.json", recursive=True)):
 bad = [p for p, r in found.items() if not (r["about"]["ended"] and r["about"].get("good"))]
 if bad: sys.exit(f"these did not end well: {bad}")
 if len(made := {(r["about"]["commit"], r["about"]["virtax"]) for r in found.values()}) != 1: sys.exit(f"these are not of one state: {made}")
+
+
+short = [found.pop(p) and p for p in list(found) if os.path.basename(os.path.dirname(p)) == "short"]      # what `./prove.sh short` left
 
 
 def table(*rows): return "\n".join("| " + " | ".join(map(str, r)) + " |" for r in rows)
@@ -65,6 +68,19 @@ def order():
     return table(*[(f"{how[kind]}, {ms} ms after", pool, shown(c.get(PLAIN, [])), shown(c.get(WITH, []))) for (pool, kind, ms), c in sorted(cell.items())])
 
 
+def gap():
+    """One of those deaths, record by record: the one with the most of them missing before later ones."""
+    deaths = [r["stretches"] for _, _, rounds in each(r"(\w+), plain virtax, (\d+) ms after the new layer began") for r in rounds if r["counts"] and len(r["stretches"]) == 2]
+    if not deaths: return ""
+    (a, b), (c, d) = max(deaths, key=lambda s: s[1][0] - s[0][1])
+    return f"In one of these deaths records {a:,} to {b:,} and {c:,} to {d:,} came back, and nothing in between."
+
+
+def proof():
+    if not short: return ""
+    return "```text\n" + subprocess.run([sys.executable, "prove/table.py", *short], capture_output=True, text=True, check=True).stdout.rstrip() + "\n```"
+
+
 def programs():
     says, cell = dict(redis="Redis, `appendfsync always`: keys", gitea="Gitea: issues"), {}
     for pool, (app, side, what), value in each(r"(redis|gitea), (plain virtax|with aftersync): (told|told and gone)"): cell.setdefault((app, pool), {}).setdefault((side, what), []).extend(value)
@@ -95,10 +111,12 @@ def stream():
 
 
 with open(README, encoding="utf-8") as f: text = f.read()
-for name, make in dict(cuts=cuts, order=order, programs=programs, cost=cost, rates=rates, stream=stream).items():
+for name, make in dict(cuts=cuts, order=order, proof=proof, programs=programs, cost=cost, rates=rates, stream=stream).items():
     body = make(); print(f"== {name}\n{body}\n")
     if not body and "partly" not in sys.argv: sys.exit(f"nothing was found for `{name}`")
     text, n = re.subn(rf"<!-- {name} -->\n(?:.*?<!-- /{name} -->\n)?", lambda m: f"<!-- {name} -->\n{body}\n<!-- /{name} -->\n", text, flags=re.S)
     if n != 1: sys.exit(f"the README has {n} places for `{name}`")
+text, n = re.subn(r"In one of these deaths records .*? came back, and nothing in between\.", lambda m: gap() or m[0], text)
+if n != 1: sys.exit(f"the README has {n} places for the death told of record by record")
 if "partly" not in sys.argv:
     with open(README, "w", encoding="utf-8", newline="\n") as f: f.write(text)

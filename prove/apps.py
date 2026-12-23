@@ -1,5 +1,5 @@
-"""Programs people run, as they come, in a machine each. How long do an upload of a small file to Nextcloud and a new issue in
-Gitea take? And is what they said is stored there after the server died?
+"""Programs people run, as they come, in a machine each. How long do an upload of a small file to Nextcloud, a new issue in Gitea
+and a row in Postgres take? And is what they said is stored there after the server died?
 
 apps.py OUT [WORKER]    how long, by turns. WORKER is virtax's worker with the change flush-waits.py makes, to compare with: there
                         every flush waits for the pool
@@ -57,6 +57,13 @@ def times(app, count=25):
     with open(path) as f: return spread([float(line.split("\t")[2]) * 1e3 for line in list(f)[3:]]) | dict(flushes_each=round((flushes(M[app]) - had) / (count + 3), 1))
 
 
+def rows(seconds=8):
+    """The eight clients of cut.py, each with a row after the other: how long each waits for its answer, and how many rows that is."""
+    path = f"/tmp/rows-{time.monotonic():.0f}.tsv"; pg.reached(); pg.fresh(); had = flushes(pg.M); load = pg.Load(path); time.sleep(seconds); load.all_answered(); load.stop()
+    all_ = pg.told(path); took = [t for *_, t in all_]
+    return spread([t * 1e3 for t in took]) | dict(flushes_each=round((flushes(pg.M) - had) / len(all_), 1), a_second=round(len(all_) / (all_[-1][2] - all_[0][2])))
+
+
 def wear(which):
     host(f"systemctl stop {UNITS}"); must(f"install -m 755 {which} {BIN}"); must(f"systemctl start {UNITS}")
     for app in APPS: until(lambda: ask(app, "/tmp/first.tsv", 10_000 + int(time.time()) % 100_000, 1))
@@ -94,14 +101,17 @@ try:
             for what, name in dict(told="told", gone="told and gone", behind_kib="KiB the pool did not have when it died").items(): rec(f"gitea, {side}: {name}", [x[what] for x in found[side]])
             if on: good &= r["gone"] == 0
     else:
+        import pg       # a third machine
         for k, on in by_turns(2):
             ours = Ours(on)
             for app in APPS: rec(f"{app}, {WITH if on else PLAIN}, ms, {k + 1}", times(app))
+            rec(f"postgres, {WITH if on else PLAIN}, ms, {k + 1}", rows())
             print(ours.status()); ours.reboot()
         if WAITS:
             host(f"cp -p {BIN} /tmp/worker-plain"); wear(WAITS)
             for k in (1, 2):
                 for app in APPS: rec(f"{app}, every flush waits, ms, {k}", times(app))
+                rec(f"postgres, every flush waits, ms, {k}", rows())
             wear("/tmp/worker-plain")
 except Exception as e:
     went_wrong(e); print(host("; ".join(f"timeout 5 vx machine logs {m} | tail -25" for m in M.values())))

@@ -43,13 +43,7 @@ git clone https://github.com/mryavascann/aftersync && cd aftersync
 
 It makes the server a virtax node, runs the clients in a network namespace of their own, lets the server die four times, and prints what is gone:
 
-```text
-the server dies                                            rows told  of them gone  table and index whole
-with its machines' disks              plain virtax             8,737             2  yes
-with its machines' disks              with aftersync           5,291             0  yes
-the power goes, after a copy          plain virtax             8,637         8,637  yes
-the power goes, after a copy          with aftersync           4,968             0  yes
-```
+<!-- proof -->
 
 Every number on this page comes from `prove/`, run on GitHub's hosted runners (4 cores, nested virtualisation, virtax 0.1.18); the raw results are in `prove/numbers/`. How far plain virtax falls behind, and so how much it loses, changes from death to death.
 
