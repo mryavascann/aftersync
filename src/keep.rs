@@ -106,7 +106,12 @@ impl Places {
             read.join().unwrap_or_else(|_| Err(std::io::Error::other("what it said was not read")))
         };
         let (said, wrong) = (text(said), text(wrong));
-        ensure!(status.success(), "{program} {}: {status} {}", arguments.join(" "), wrong.unwrap_or_default().trim());
+        ensure!(
+            status.success(),
+            "{program} {}: {status} {}",
+            arguments.join(" "),
+            virtax::logged(&wrong.unwrap_or_default())
+        );
         virtax::disks(&said?)
     }
 }

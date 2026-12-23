@@ -53,9 +53,36 @@ pub fn disks(listing: &str) -> anyhow::Result<Disks> {
     Ok(disks)
 }
 
+/// What a program of virtax's logged, without its colours and its clock: the same error is the same text each time.
+pub fn logged(said: &str) -> String {
+    let mut plain = String::new();
+    let mut rest = said;
+    while let Some((before, after)) = rest.split_once("\x1b[") {
+        plain.push_str(before);
+        rest = after.split_once('m').map_or("", |(_, rest)| rest);
+    }
+    plain.push_str(rest);
+    let is_time = |word: &str| word.starts_with("20") && word.as_bytes().get(10) == Some(&b'T') && word.ends_with('Z');
+    plain.split_whitespace().filter(|word| !is_time(word)).collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two lines from a node whose control node was starting: they came a tenth of a second apart, again and again.
+    #[test]
+    fn an_error_that_comes_again_is_the_same() {
+        let at = |time: &str| {
+            logged(&format!(
+                "\x1b[2m2026-12-23T05:19:51.{time}Z\x1b[0m \x1b[31mERROR\x1b[0m \x1b[2mvirtax_control\x1b[0m\x1b[2m:\x1b[0m the control \
+                 node did not say what the disks' layers are\n"
+            ))
+        };
+        assert_eq!(at("777544"), at("788898"));
+        assert_eq!(at("777544"), "ERROR virtax_control: the control node did not say what the disks' layers are");
+        assert_eq!(logged("no such file: /tmp/2026"), "no such file: /tmp/2026");
+    }
 
     #[test]
     fn a_listing_names_every_disks_layers_from_the_bottom_up() {
