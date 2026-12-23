@@ -148,7 +148,9 @@ impl Home {
         // No gate stands after a start. This comes before the note that all is mended.
         match self.loosen().and_then(|()| self.keep(&state)).and_then(|()| self.reopen()) {
             // The storage server may start all the same. Aftersync does not begin over it, and says why.
-            Err(error) if matches!(mended, Mended::Nothing(_)) => eprintln!("this could not be noted: {error:#}"),
+            Err(error) if matches!(mended, Mended::Nothing(why) if why != AT_WORK) => {
+                eprintln!("this could not be noted: {error:#}");
+            }
             noted => noted?,
         }
         Ok(mended)
@@ -493,6 +495,9 @@ mod tests {
         assert_eq!(server.here(), ["lyr_frozen", "lyr_live", "lyr_other"]);
         assert!(server.home.is_loose(), "machines may have spoken since");
         assert_eq!(server.home.state().unwrap().unwrap().boot, "two");
+        // Nothing waits for us, and the next time what was open before must not be taken for what is short.
+        std::fs::create_dir(server.home.0.join("open.json.new")).unwrap();
+        server.home.mend(&server.layers, "three", true).expect_err("it is not noted that they may have spoken");
     }
 
     #[test]

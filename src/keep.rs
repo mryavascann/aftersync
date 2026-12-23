@@ -254,7 +254,9 @@ impl Keeper {
         let silenced = scopes.filter(|layers| layers.iter().any(|layer| layer == UNSEEN)).flatten();
         let mut ahead = BTreeMap::new();
         for layer in silenced.filter(|layer| !layer.starts_with('%')) {
-            ahead.insert(layer.clone(), files::found(&places.layers.join(&layer))?.0);
+            // One that cannot be read is not believed either.
+            let end = files::found(&places.layers.join(&layer)).map_or(u64::MAX, |found| found.0);
+            ahead.insert(layer, end);
         }
         let written: BTreeMap<String, u64> =
             kernel.layers()?.into_iter().map(|layer| (layer.name, layer.written)).collect();
@@ -348,6 +350,7 @@ impl Keeper {
         }
         let waiting = self.keep_order(&(&asking - &late), &nobodys)?;
         self.tell_of_long_waits()?;
+        let left_waited_for = self.is_left_waited_for();
         let settled = self.settle();
         self.told(NOTES, settled);
         self.tighten()?;
@@ -374,8 +377,12 @@ impl Keeper {
         Ok(if let Some(since) = self.held_up {
             // Late by an eighth of what it has waited already, at most.
             late(since).clamp(NOW, SOON)
-        } else if self.listed.is_some() && !self.running.is_empty() {
-            // The first list is here, and the machines that ran before us can have their gates now.
+        } else if self.listed.is_some() && !self.running.is_empty()
+            || left_waited_for && !self.is_left_waited_for()
+            || self.is_about_to_begin()?
+        {
+            // The first list is here, and the machines that ran before us can have their gates now. Or one has nothing to wait
+            // for any more, and is to be told.
             SOON
         } else if let Some(since) = self.wanting.filter(|_| open) {
             late(since).clamp(SOON, AGAIN)
@@ -395,6 +402,20 @@ impl Keeper {
     fn is_left_waited_for(&self) -> bool {
         let machines = self.machines.values().filter_map(|machine| waits_for(&machine.volumes, &self.disks));
         !self.left.is_empty() && machines.flatten().any(|layer| self.left.contains_key(&layer))
+    }
+
+    /// Whether the pool has nothing yet of a layer of more than one file that may go there. It must be noted before the pool has
+    /// it whole: the storage server may have frozen it, and a record that is left of it would say that all of it is here.
+    fn is_about_to_begin(&self) -> anyhow::Result<bool> {
+        let is_open = |name: &str| self.state.layers.get(name) == Some(&Here::Open);
+        let asking = self.order.asking();
+        let mut layers = self.kernel.layers()?.into_iter();
+        Ok(layers.any(|layer| {
+            layer.written > files::SEGMENT
+                && layer.durable <= files::HEAD
+                && is_open(&layer.name)
+                && !asking.contains(&layer.name)
+        }))
     }
 
     /// What came of something, or none when it went wrong: then that is told, once for as long as it goes wrong in the same way.
@@ -546,22 +567,22 @@ impl Keeper {
             }
             whole && state.layers.contains_key(name)
         });
-        let listed: BTreeMap<String, &Layer> =
-            self.disks.values().flatten().map(|layer| (files::spelled(&layer.name), layer)).collect();
-        let is_here = |name: &str| self.places.layers.join(name).exists();
-        let mut resting = BTreeMap::new();
         for (name, here) in &mut state.layers {
             if *here == Here::Left && !self.left.contains_key(name) {
                 *here = Here::Open;
             }
             // Before the pool has anything of it, it has the log's first block at most.
-            if matches!(here, Here::Open | Here::Frozen(_))
-                && durable(name) > files::HEAD
-                && files::is_begun(&self.places.layers.join(name), true)?
-            {
-                *here = Here::Begun;
+            if matches!(here, Here::Open | Here::Frozen(_)) && durable(name) > files::HEAD {
+                let begun = files::is_begun(&self.places.layers.join(name), true);
+                if self.told(name, begun) == Some(true) {
+                    *here = Here::Begun;
+                }
             }
         }
+        let listed: BTreeMap<String, &Layer> =
+            self.disks.values().flatten().map(|layer| (files::spelled(&layer.name), layer)).collect();
+        let is_here = |name: &str| self.places.layers.join(name).exists();
+        let mut resting = BTreeMap::new();
         for (name, here) in &self.state.layers {
             let forgotten = match listed.get(name) {
                 // One that is still to be written may not have its files yet.
@@ -630,10 +651,26 @@ impl Keeper {
             && self.order.new_ones().is_empty()
             && taps(&self.places.taps)?.values().all(|tap| self.kernel.is_stopped(*tap))
         {
-            let whole = self.disks.values().flatten().filter(|layer| layer.whole);
-            let whole: BTreeSet<String> = whole.map(|layer| files::spelled(&layer.name)).collect();
-            let here = files::layers(&self.places.layers)?.into_iter().filter(|name| !whole.contains(name));
-            self.owed = Some(here.map(|name| (name, u64::MAX)).collect());
+            let written: BTreeMap<&str, u64> =
+                layers.iter().map(|layer| (layer.name.as_str(), layer.written)).collect();
+            let listed: BTreeMap<String, bool> =
+                self.disks.values().flatten().map(|layer| (files::spelled(&layer.name), layer.whole)).collect();
+            let mut owed = BTreeMap::new();
+            for name in files::layers(&self.places.layers)? {
+                let spoken_of = written.contains_key(name.as_str()) || self.state.layers.contains_key(&name);
+                if listed.get(&name).map_or(!spoken_of, |whole| *whole) {
+                    continue;
+                }
+                // One that may be any machine's is not known, and is brought to the pool all the same.
+                let until = if self.strange.contains(&name) {
+                    let there = files::found(&self.places.layers.join(&name)).map_or(0, |found| found.0);
+                    there.max(written.get(name.as_str()).copied().unwrap_or_default())
+                } else {
+                    u64::MAX
+                };
+                owed.insert(name, until);
+            }
+            self.owed = Some(owed);
         }
         let Some(owed) = &mut self.owed else {
             return Ok(());
@@ -646,7 +683,7 @@ impl Keeper {
         let scopes = self.kernel.gates()?.into_iter().filter_map(|gate| gate.layers);
         let waited: BTreeSet<String> =
             scopes.filter(|layers| !layers.iter().any(|layer| layer == UNSEEN)).flatten().collect();
-        if owed.keys().any(|name| waited.contains(name)) {
+        if owed.keys().any(|name| waited.contains(name) || self.strange.contains(name)) {
             return Ok(());
         }
         let owed = owed.clone();
@@ -674,7 +711,7 @@ impl Keeper {
         self.left = owed;
         let noted = self.note(state).and_then(|()| self.home.tighten());
         if self.told("the note that every gate stands", noted).is_some() {
-            (self.loose, self.owed) = (false, None);
+            (self.loose, self.owed, self.leaving) = (false, None, None);
             for name in self.left.keys() {
                 eprintln!(
                     "{name}: not all of it is in the pool, and nobody brings it there; what is here of it is kept"
@@ -696,17 +733,24 @@ impl Keeper {
                 "{} writes went by unseen: what was said right after them did not wait for them",
                 missed - self.missed
             );
-            self.missed = missed;
             self.loosen();
         }
-        let mut found = BTreeMap::new();
+        let (mut found, mut read) = (BTreeMap::new(), Ok(()));
         for layer in self.kernel.layers()?.into_iter().filter(|layer| layer.known) {
-            let (end, pushed) = files::found(&self.places.layers.join(&layer.name))?;
-            // The files have what was not seen. So has a mark: it was written before it was put there.
-            if more || pushed > layer.durable {
-                self.kernel.know(&layer.name, Some((if more { end } else { 0 }, pushed)))?;
+            let one = files::found(&self.places.layers.join(&layer.name)).and_then(|(end, pushed)| {
+                // The files have what was not seen. So has a mark: it was written before it was put there.
+                if more || pushed > layer.durable {
+                    self.kernel.know(&layer.name, Some((if more { end } else { 0 }, pushed)))?;
+                }
+                Ok(end)
+            });
+            match one {
+                Ok(end) => _ = found.insert(layer.name, end),
+                Err(error) => read = Err(error),
             }
-            found.insert(layer.name, end);
+        }
+        if read.is_ok() {
+            self.missed = missed;
         }
         // Read after the files. A write may still be seen a while later than it is there, and so it is asked again.
         let seen: BTreeMap<String, u64> =
@@ -725,7 +769,7 @@ impl Keeper {
         if self.unseen.len() > before {
             self.loosen();
         }
-        Ok(())
+        read
     }
 
     /// Deletes what was set aside when the server died, in its own time.
@@ -863,8 +907,8 @@ impl Keeper {
             self.kernel.layers()?.into_iter().map(|layer| (layer.name, layer.written)).collect();
         for layer in self.disks.values().flatten().filter(|layer| !layer.live) {
             let name = files::spelled(&layer.name);
-            // One more than were seen: until the storage server hears of it, it may begin the next.
-            let files = written.get(&name).map_or(0, |written| written.div_ceil(files::SEGMENT)) + 1;
+            // More than were seen, which does no harm: until the storage server hears of it, it goes on writing.
+            let files = written.get(&name).map_or(0, |written| written.div_ceil(files::SEGMENT)) + 16;
             match state.layers.get_mut(&name) {
                 Some(here @ Here::Open) => *here = Here::Frozen(files),
                 Some(Here::Frozen(before)) => *before = files.max(*before),

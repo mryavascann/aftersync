@@ -8,8 +8,9 @@ cut.py OUT KINDxN...: every KIND is done N times with plain virtax and N times w
   alone    as gone, while aftersync's own program was dead already; with aftersync only
   stuck    as power, while the pool did not answer and the machine's disk was copied twice, with 150 MB written before the second
            copy; the pool answers again afterwards
-  whole    as copy, in the moment when the pool has the copied layer whole and this server's disk may not; all of the disk is read
-           afterwards, 200 MB are written, and the power goes once more; with aftersync only
+  whole    as stuck, but aftersync's own program is dead before the pool answers again, and the power goes when the pool has the
+           copied layers whole: aftersync's notes do not say so. All of the disk is read afterwards, 200 MB are written, and the
+           power goes once more; with aftersync only
   off      as power, 4 s after aftersync was switched off: not more may be gone than with plain virtax
 Run it on a server that has one virtax node and nothing else: node.sh makes one."""
 import json, os, re, subprocess, sys, time
@@ -34,17 +35,18 @@ def all_in_the_pool(limit=60):
         time.sleep(.02)
 
 
-def whole_there_and_open_here(name, limit=20):
-    """Takes copies until there is one whose frozen layer the pool has whole, before it was synced here."""
-    for n in range(8):
-        before = set(json.load(open(f"{HOME}/open.json"))["layers"]); began = time.time()
-        vx("machine", "capture", M, "--name", f"{name}{n}")
-        while time.time() - began < limit:
-            here = json.load(open(f"{HOME}/open.json"))["layers"]
-            frozen = [x.split("\t")[0].replace(".", "%2e") for x in must(LISTING).splitlines() if re.search(r"\tfrozen\tyes\t", x)]
-            if found := [(x, here[x]) for x in before & set(frozen) if here.get(x) not in (None, "synced", "left")]: return found
-            if any(here.get(x) == "synced" for x in before): break
-    raise RuntimeError("the pool never had a layer whole before it was synced here")
+def frozen_here():
+    """Which layers aftersync noted as frozen, and how many files it says they have at most."""
+    return {name: here["frozen"] for name, here in json.load(open(f"{HOME}/open.json"))["layers"].items() if isinstance(here, dict)}
+
+
+def whole_there(names, limit=60):
+    began = time.time()
+    while time.time() - began < limit:
+        whole = {x.split("\t")[0].replace(".", "%2e") for x in must(LISTING).splitlines() if re.search(r"\tfrozen\tyes\t", x)}
+        if names <= whole: return
+        time.sleep(.01)
+    raise RuntimeError(f"the pool does not have all of {names} whole")
 
 
 def once_more(ours, path):
@@ -68,21 +70,24 @@ def one(kind, on, k):
     if kind == "copy": vx("machine", "capture", M, "--name", f"p{int(on)}{k}")
     if kind == "alone": ours.kill(); time.sleep(1)
     clients.all_answered()
-    if kind == "whole": print("whole in the pool, and here:", whole_there_and_open_here(f"w{k}"))
     if kind == "quiet": clients.stop(); all_in_the_pool()
     copies = []
-    if kind == "stuck":
+    if kind in ("stuck", "whole"):
         subprocess.Popen(["bash", "prove/far.sh", "14000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1.5)
         for c in "ab":
             copies.append(subprocess.Popen(["vx", "disk", "copy", BOOT, "--name", f"{c}{int(on)}{k}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)); time.sleep(2)
             if c == "a": subprocess.Popen(["vx", "machine", "exec", M, "--no-terminal", "--", "sh", "-c", "dd if=/dev/urandom of=/var/lib/postgresql/more bs=1M count=150 conv=fsync"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(2)
         print("copies asked for:", [c.poll() for c in copies], storage_said("frozen|sealed|new layer"), open(f"{HOME}/open.json").read() if on else "")
+    if kind == "whole":
+        frozen = frozen_here(); ours.kill(); [c.wait() for c in copies]; pool(os.environ.get("FAR") or 0)
+        if not frozen: raise RuntimeError("no layer was frozen that the pool had nothing of")
+        whole_there(set(frozen)); print("whole in the pool, and noted here:", frozen_here())
     if kind == "off":
         if on: ours.kill(); must(f"{OURS} off")
         time.sleep(4)
     left, gates, how = behind(), ours.gates() if kind not in ("quiet", "whole") else "", "gone" if kind in ("gone", "alone") else "power"
     die(how, ours); clients.stop(); [c.kill() for c in copies]
-    if copies: pool(os.environ["FAR"])
+    if kind == "stuck": pool(os.environ["FAR"])
     mended = come_back(how, ours); back = ready()
     r = after(path) | dict(back_s=back, sound=sound(), behind_kib=left)
     print(kind, WITH if on else PLAIN, k, r, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|not served|sealed"), flush=True)

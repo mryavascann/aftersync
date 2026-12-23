@@ -1368,11 +1368,11 @@ fn a_build_that_cannot_be_loaded_notes_that_no_gate_stands() {
 #[ignore = "needs root"]
 fn a_machine_that_no_gate_can_be_made_for_says_nothing() {
     let mut lab = Lab::new();
-    let (records, machine) = (Records::new(&lab), lab.gated(1, &["lyr_a"]));
-    records.list(&[("dsk_a", &[("lyr_a", "live", "-")]), ("dsk_b", &[("lyr_b", "live", "-")])]);
-    records.held(&[(&machine, &["dsk_a"])]);
-    let mut keeper = records.keeper(&mut lab);
-    look(&mut keeper);
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    lab.storage.write("lyr_a", 8192);
+    let mut keeper = keeps(&records, &mut lab, &machine);
+    let home = Home::new(&records.home.join("home")).unwrap();
+    assert!(home.is_loose());
     let other = Machine::new(2);
     records.held(&[(&machine, &["dsk_a"]), (&other, &["dsk_b"])]);
     let tools = std::env::var_os("PATH").unwrap();
@@ -1383,6 +1383,9 @@ fn a_machine_that_no_gate_can_be_made_for_says_nothing() {
         other.say(word);
     }
     let heard = other.heard(SOON);
+    lab.storage.push("lyr_a", 8192);
+    keeper.pass().unwrap();
+    let is_loose = home.is_loose();
     unsafe { std::env::set_var("PATH", tools) };
     let status = Command::new(env!("CARGO_BIN_EXE_aftersync"))
         .args(["--taps", "astest", "--pins", "/sys/fs/bpf/aftersync-test", "status"])
@@ -1393,6 +1396,7 @@ fn a_machine_that_no_gate_can_be_made_for_says_nothing() {
     other.say(9);
     machine.say(10);
     assert_eq!((heard, other.heard(SOON), machine.heard(SOON)), (vec![], vec![9], vec![10]));
+    assert!(!is_loose, "it says nothing, and keeps nobody else from being mended");
     lab.kernel = Some(keeper.into_kernel());
 }
 
@@ -1541,6 +1545,7 @@ fn what_a_stopped_machine_left_here_holds_nobody_up() {
     lab.storage.push("lyr_b", 16384);
     other.say(1);
     assert_eq!(other.heard(SOON), [] as [u32; 0], "a power cut would still keep what is here, and not have the pool's");
+    assert!(keeper.pass().unwrap() < IDLE, "there is nothing left to wait for");
     until(&mut keeper, "it speaks", || other.heard(Duration::from_millis(5)).first().copied());
     until(&mut keeper, "it is as any other", || (records.state("lyr_b") == Some(Here::Begun)).then_some(()));
     lab.kernel = Some(keeper.into_kernel());
@@ -1597,12 +1602,112 @@ fn how_many_files_a_frozen_layer_has_is_noted_before_its_disk_goes_on() {
     look(&mut keeper);
     assert_eq!(records.files_noted("lyr_a"), None, "it is still written");
     records.list(&[("dsk_a", &[("lyr_a", "frozen", "no"), ("lyr_c", "live", "-")])]);
-    let made = push(&lab.storage.0, "lyr_c", "virtax-orders");
-    until(&mut keeper, "the new layer is made", || made.try_recv().ok());
-    assert!(records.files_noted("lyr_a").is_some_and(|files| files >= 2));
+    // What the note says in the moment the storage server may go on.
+    let (at, note) = (lab.storage.0.join("lyr_c"), records.home.join("home/open.json"));
+    let made = std::thread::spawn(move || {
+        std::fs::create_dir(&at).unwrap();
+        File::open(&at).unwrap();
+        std::fs::read(note).unwrap()
+    });
+    until(&mut keeper, "the new layer is made", || made.is_finished().then_some(()));
+    let note: serde_json::Value = serde_json::from_slice(&made.join().unwrap()).unwrap();
+    assert!(note["layers"]["lyr_a"]["frozen"].as_u64().is_some_and(|files| files >= 2), "{note}");
     // The storage server has not heard of it yet.
     lab.storage.write("lyr_a", 5 * (64 << 20));
     until(&mut keeper, "it is noted", || records.files_noted("lyr_a").filter(|files| *files >= 5));
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+/// The storage server may freeze a layer without a word when its machine stops, and the pool have it whole a moment later.
+#[test]
+#[ignore = "needs root"]
+fn that_the_pool_begins_to_have_a_large_layer_is_looked_for_closely() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    let mut keeper = all_is_there(&records, &mut lab, &machine);
+    lab.storage.write("lyr_a", 16384);
+    records.list(&[("dsk_a", &[("lyr_a", "frozen", "no"), ("lyr_c", "live", "-")])]);
+    let upper = push(&lab.storage.0, "lyr_c", "virtax-push-lyr_c");
+    look(&mut keeper);
+    lab.storage.write("lyr_c", (64 << 20) + 8192);
+    assert!(upper.try_recv().is_err(), "what was written before it is not in the pool");
+    lab.storage.push("lyr_a", 16384);
+    until(&mut keeper, "it may go to the pool", || upper.try_recv().ok());
+    assert_eq!(records.state("lyr_c"), Some(Here::Open));
+    for _ in 0..20 {
+        let wait = keeper.pass().unwrap();
+        assert!(wait <= Duration::from_millis(20), "{wait:?}");
+    }
+    lab.storage.push("lyr_c", 1 << 20);
+    until(&mut keeper, "it is noted", || (records.state("lyr_c") == Some(Here::Begun)).then_some(()));
+    assert_eq!(look(&mut keeper), IDLE);
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+/// The control node is slow just after the server came up. A machine speaks of what it wrote to a layer that no list has yet.
+#[test]
+#[ignore = "needs root"]
+fn a_layer_that_may_be_any_machines_is_not_taken_for_one_that_was_left() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    let mut keeper = keeps(&records, &mut lab, &machine);
+    let home = Home::new(&records.home.join("home")).unwrap();
+    std::fs::remove_file(records.home.join("listing")).unwrap();
+    let new = push(&lab.storage.0, "lyr_new", "virtax-push-lyr_new");
+    let began = Instant::now();
+    while new.try_recv().is_err() {
+        assert!(began.elapsed() < Duration::from_secs(8));
+        keeper.pass().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    lab.storage.write("lyr_new", 16384);
+    lab.storage.push("lyr_new", 16384);
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [1]);
+    lab.storage.write("lyr_new", 20480);
+    let other = Machine::new(2);
+    records.held(&[(&machine, &["dsk_a"]), (&other, &["dsk_b"])]);
+    other.say(2);
+    assert_eq!(other.heard(SOON), [2], "it was quicker than we are");
+    look(&mut keeper);
+    assert!(home.is_loose(), "what it said may hang on the new layer");
+    lab.storage.push("lyr_new", 20480);
+    until(&mut keeper, "all of it is there", || (!home.is_loose()).then_some(()));
+    assert_ne!(records.state("lyr_new"), Some(Here::Left), "the pool has more of it than is on this server's disk");
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+/// What is left of a layer of a disk that is gone says nothing to anybody.
+#[test]
+#[ignore = "needs root"]
+fn a_directory_that_nothing_speaks_of_is_not_noted() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    std::fs::create_dir(lab.storage.0.join("lyr_gone")).unwrap();
+    let keeper = all_is_there(&records, &mut lab, &machine);
+    assert_eq!(records.state("lyr_gone"), None);
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_layer_whose_files_cannot_be_read_keeps_no_other_machine_silent() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    lab.storage.write("lyr_b", 16384);
+    let mut keeper = all_is_there(&records, &mut lab, &machine);
+    assert_eq!(records.state("lyr_b"), Some(Here::Left));
+    lab.storage.write("lyr_a", 16384);
+    lab.storage.push("lyr_a", 8192);
+    let mark = lab.storage.0.join("lyr_a/pushed");
+    std::fs::remove_file(&mark).unwrap();
+    std::fs::create_dir(&mark).unwrap();
+    let other = Machine::new(2);
+    records.held(&[(&machine, &["dsk_a"]), (&other, &["dsk_b"])]);
+    look(&mut keeper);
+    lab.storage.push("lyr_b", 16384);
+    other.say(1);
+    until(&mut keeper, "it speaks", || other.heard(Duration::from_millis(5)).first().copied());
     lab.kernel = Some(keeper.into_kernel());
 }
 
