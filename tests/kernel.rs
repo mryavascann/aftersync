@@ -565,3 +565,298 @@ fn a_new_layer_is_kept_from_the_storage_server_until_its_gate_knows_of_it() {
     assert!(began.elapsed() > Duration::from_millis(900));
     std::fs::remove_dir_all(layers).unwrap();
 }
+
+/// Records of machines and disks of our own making, for a keeper to read.
+struct Records {
+    home: PathBuf,
+    layers: PathBuf,
+}
+
+impl Records {
+    fn new(lab: &Lab) -> Self {
+        let home = lab.storage.0.parent().unwrap().to_owned();
+        Self { home, layers: lab.storage.0.clone() }
+    }
+
+    /// Every disk with its layers from the bottom up: name, `frozen` or `live`, whether it is whole.
+    fn list(&self, disks: &[(&str, &[(&str, &str, &str)])]) {
+        let mut listing = String::new();
+        for (disk, layers) in disks {
+            listing += &format!("DISK\t{disk}\nOPEN\tworker-0\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\n");
+            for (layer, is, whole) in *layers {
+                listing += &format!("{layer}\t{is}\t{whole}\t1\n");
+            }
+            listing += "\n";
+        }
+        std::fs::write(self.home.join("listing.new"), listing).unwrap();
+        std::fs::rename(self.home.join("listing.new"), self.home.join("listing")).unwrap();
+    }
+
+    fn held(&self, machines: &[(&Machine, &[&str])]) {
+        let machines: Vec<String> = machines
+            .iter()
+            .map(|(machine, disks)| {
+                format!(r#""mch_{0}": {{"regions": [], "taps": ["{0}"], "volumes": {disks:?}}}"#, machine.name)
+            })
+            .collect();
+        std::fs::write(self.home.join("held.json"), format!("{{{}}}", machines.join(", "))).unwrap();
+    }
+
+    fn keeper(&self, lab: &mut Lab) -> Keeper {
+        let places = Places {
+            layers: self.layers.clone(),
+            held: self.home.join("held.json"),
+            taps: "astest".to_owned(),
+            listing: vec!["cat".to_owned(), self.home.join("listing").display().to_string()],
+        };
+        Keeper::new(lab.kernel.take().unwrap(), places, Home::new(&self.home.join("home")).unwrap()).unwrap()
+    }
+
+    fn state(&self, layer: &str) -> Option<Here> {
+        Home::new(&self.home.join("home")).unwrap().state().unwrap().unwrap().layers.get(layer).copied()
+    }
+
+    /// The program itself, with a list that takes a while.
+    fn program(&self, listing_takes: &str) -> std::process::Child {
+        let slow = self.home.join("slow.sh");
+        std::fs::write(&slow, format!("sleep {listing_takes}; cat {}", self.home.join("listing").display())).unwrap();
+        let path = |name: &str| self.home.join(name).display().to_string();
+        Command::new(env!("CARGO_BIN_EXE_aftersync"))
+            .args(["--taps", "astest", "--pins", "/sys/fs/bpf/aftersync-test", "--listing"])
+            .arg(format!("sh {}", slow.display()))
+            .args(["--layers", &self.layers.display().to_string()])
+            .args(["--held", &path("held.json"), "--home", &path("home"), "run"])
+            .spawn()
+            .unwrap()
+    }
+}
+
+/// Has the keeper look until nothing is under way any more, or for as long as a push waits.
+fn look(keeper: &mut Keeper) -> Duration {
+    for _ in 0..200 {
+        let wait = keeper.pass().unwrap();
+        if wait > Duration::from_millis(1) {
+            return wait;
+        }
+        std::thread::sleep(wait);
+    }
+    Duration::from_millis(1)
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_layer_that_the_record_calls_frozen_may_still_be_written() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    records.list(&[("dsk_a", &[("lyr_1", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a"])]);
+    let mut keeper = records.keeper(&mut lab);
+    lab.storage.write("lyr_1", 8192);
+    lab.storage.push("lyr_1", 8192);
+    look(&mut keeper);
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [1]);
+
+    // The cluster has agreed to a copy. The storage server makes the new layer, and has not sealed the old one yet.
+    records.list(&[("dsk_a", &[("lyr_1", "frozen", "no"), ("lyr_2", "live", "-")])]);
+    let made = push(&lab.storage.0, "lyr_2", "virtax-orders");
+    look(&mut keeper);
+    assert_eq!(made.recv_timeout(SOON).unwrap(), b"written");
+    lab.storage.push("lyr_2", 4096);
+    for _ in 0..20 {
+        look(&mut keeper);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(records.state("lyr_1"), Some(Here::Open), "what is synced now may be written after it");
+    lab.storage.write("lyr_1", 12288);
+    machine.say(2);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0], "it wrote to the old layer, and that is on its way");
+    lab.storage.push("lyr_1", 12288);
+    assert_eq!(machine.heard(SOON), [2]);
+
+    // It brings a layer to the pool only once the one under it is sealed.
+    lab.storage.write("lyr_1", 16384);
+    let next = push(&lab.storage.0, "lyr_2", "virtax-push-lyr_2");
+    look(&mut keeper);
+    assert!(next.recv_timeout(SOON).is_err());
+    lab.storage.push("lyr_1", 16384);
+    for _ in 0..100 {
+        look(&mut keeper);
+        std::thread::sleep(Duration::from_millis(5));
+        if records.state("lyr_1") == Some(Here::Synced) {
+            break;
+        }
+    }
+    assert_eq!(next.recv_timeout(SOON).unwrap(), b"written");
+    assert_eq!(records.state("lyr_1"), Some(Here::Synced));
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+#[test]
+#[ignore = "needs root"]
+fn what_was_read_back_from_the_pool_is_not_on_its_way_to_it() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    records.list(&[("dsk_a", &[("lyr_a", "live", "-")]), ("dsk_b", &[("lyr_b", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a", "dsk_b"])]);
+    // The storage server opened the second disk's layer from the pool: its own log begins in the file after what is there.
+    let at = lab.storage.0.join("lyr_b");
+    std::fs::create_dir_all(&at).unwrap();
+    let mut record = b"VXLL\x01\0\x05\0".to_vec();
+    for number in [64u64 << 20, 1 << 20, 64 << 20] {
+        record.extend(number.to_le_bytes());
+    }
+    record.extend(b"lyr_b\0\0\0\0");
+    std::fs::write(at.join("layer"), record).unwrap();
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("virtax-chunks".to_owned())
+            .spawn_scoped(scope, || lab.storage.write("lyr_b", 1 << 20))
+            .unwrap();
+    });
+    let mut keeper = records.keeper(&mut lab);
+    look(&mut keeper);
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [1], "nothing it wrote is on its way");
+    lab.storage.write("lyr_b", (64 << 20) + 8192);
+    machine.say(2);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    lab.storage.push("lyr_b", (64 << 20) + 8192);
+    assert_eq!(machine.heard(SOON), [2]);
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_machine_with_more_layers_than_a_gate_can_watch_stops_nobody_else() {
+    let mut lab = Lab::new();
+    let (records, machine, other) = (Records::new(&lab), Machine::new(1), Machine::new(2));
+    let names: Vec<String> = (0..70).map(|number| format!("lyr_{number:02}")).collect();
+    let chain = |whole: usize| -> Vec<(&str, &str, &str)> {
+        names
+            .iter()
+            .enumerate()
+            .map(|(number, name)| match number {
+                69 => (name.as_str(), "live", "-"),
+                _ => (name.as_str(), "frozen", if number < whole { "yes" } else { "no" }),
+            })
+            .collect()
+    };
+    records.list(&[("dsk_a", &chain(0)), ("dsk_b", &[("lyr_b", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a"]), (&other, &["dsk_b"])]);
+    for name in &names {
+        lab.storage.write(name, 8192);
+    }
+    let mut keeper = records.keeper(&mut lab);
+    look(&mut keeper);
+    machine.say(1);
+    other.say(2);
+    assert_eq!(other.heard(SOON), [2]);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    let second = push(&lab.storage.0, "lyr_01", "virtax-push-lyr_01");
+    look(&mut keeper);
+    assert!(second.recv_timeout(SOON).is_err());
+    lab.storage.push("lyr_00", 8192);
+    look(&mut keeper);
+    assert_eq!(second.recv_timeout(SOON).unwrap().len(), 8192, "the pushes go on, or it would never get better");
+    for name in &names {
+        lab.storage.push(name, 8192);
+    }
+    records.list(&[("dsk_a", &chain(69)), ("dsk_b", &[("lyr_b", "live", "-")])]);
+    std::thread::sleep(Duration::from_millis(1100));
+    look(&mut keeper);
+    assert_eq!(machine.heard(SOON), [1]);
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+#[test]
+#[ignore = "needs root"]
+fn with_our_program_gone_a_new_layer_holds_nobody_for_good() {
+    let mut lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    drop(lab.kernel.take());
+    for turn in 1..=3u32 {
+        lab.storage.write("lyr_new", u64::from(turn) * 8192);
+        machine.say(turn);
+        assert_eq!(machine.heard(SOON), [] as [u32; 0], "it may be this machine's");
+        lab.storage.push("lyr_new", u64::from(turn) * 8192);
+        assert_eq!(machine.heard(SOON), [turn]);
+    }
+    // More of them than there is room for in the kernel's own list: then all wait until somebody says whose they are.
+    for number in 0..40 {
+        lab.storage.write(&format!("lyr_new{number}"), 8192);
+        lab.storage.push(&format!("lyr_new{number}"), 8192);
+    }
+    let next = Kernel::up("/sys/fs/bpf/aftersync-test".as_ref(), &lab.storage.0).unwrap();
+    assert_eq!(next.look().unwrap().strangers, 41);
+    for layer in next.layers().unwrap() {
+        next.know(&layer.name, None).unwrap();
+    }
+    assert_eq!(next.look().unwrap().strangers, 0);
+    machine.say(9);
+    assert_eq!(machine.heard(SOON), [9]);
+    lab.storage.write("lyr_another", 8192);
+    machine.say(10);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    lab.storage.push("lyr_another", 8192);
+    assert_eq!(machine.heard(SOON), [10], "there is room again");
+    lab.kernel = Some(next);
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_machine_that_came_while_we_were_away_has_its_gate_before_we_have_a_list() {
+    let mut lab = Lab::new();
+    let (records, one) = (Records::new(&lab), lab.gated(1, &["lyr_a"]));
+    let other = Machine::new(2);
+    records.list(&[("dsk_a", &[("lyr_a", "live", "-")]), ("dsk_b", &[("lyr_b", "live", "-")])]);
+    records.held(&[(&one, &["dsk_a"]), (&other, &["dsk_b"])]);
+    drop(lab.kernel.take());
+    let mut program = records.program("2");
+    std::thread::sleep(Duration::from_millis(1000));
+    lab.storage.write("lyr_b", 8192);
+    other.say(1);
+    let early = other.heard(SOON);
+    lab.storage.push("lyr_b", 8192);
+    let late = other.heard(Duration::from_secs(3));
+    program.kill().unwrap();
+    program.wait().unwrap();
+    lab.kernel = Some(Kernel::up("/sys/fs/bpf/aftersync-test".as_ref(), &lab.storage.0).unwrap());
+    assert_eq!((early, late), (vec![], vec![1]));
+}
+
+#[test]
+#[ignore = "needs root"]
+fn machines_that_run_already_are_not_stopped_while_we_ask_for_the_first_list() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    records.list(&[("dsk_a", &[("lyr_a", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a"])]);
+    drop(lab.kernel.take());
+    let mut program = records.program("2");
+    std::thread::sleep(Duration::from_millis(1000));
+    machine.say(1);
+    let before = machine.heard(SOON);
+    std::thread::sleep(Duration::from_millis(1700));
+    lab.storage.write("lyr_a", 8192);
+    machine.say(2);
+    let gated = machine.heard(SOON);
+    program.kill().unwrap();
+    program.wait().unwrap();
+    lab.kernel = Some(Kernel::up("/sys/fs/bpf/aftersync-test".as_ref(), &lab.storage.0).unwrap());
+    assert_eq!((before, gated), (vec![1], vec![]));
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_write_that_was_cut_short_is_passed_when_the_log_goes_on_behind_it() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    lab.storage.write("lyr_a", 12288);
+    machine.say(1);
+    lab.storage.push("lyr_a", 8192);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0]);
+    lab.storage.write("lyr_a", (64 << 20) + 8192);
+    lab.storage.push("lyr_a", (64 << 20) + 8192);
+    assert_eq!(machine.heard(SOON), [1]);
+}
