@@ -125,6 +125,7 @@ pub struct Kernel {
     sides: MapHandle,
     gates: MapHandle,
     events: MapHandle,
+    wrote: OwnedFd,
     know: OwnedFd,
     leaving: OwnedFd,
     back: OwnedFd,
@@ -299,6 +300,7 @@ impl Kernel {
             sides: map("sides")?,
             gates: map("gates")?,
             events: map("events")?,
+            wrote: program("wrote")?,
             know: program("know")?,
             leaving: program("leaving")?,
             back: program("back")?,
@@ -324,15 +326,28 @@ impl Kernel {
             }
         }
         for mut program in object.progs_mut() {
-            match program.name().to_string_lossy().as_ref() {
-                name @ ("wrote" | "wrote_again") => {
-                    program.attach().context("watch the storage server's writes")?.pin(pins.join("links").join(name))?
-                }
-                name @ ("know" | "leaving" | "back") => program.pin(pins.join("programs").join(name))?,
-                _ => {}
+            let name = program.name().to_string_lossy().into_owned();
+            if name == "wrote" {
+                program.attach().context("watch the storage server's writes")?.pin(pins.join("links/wrote"))?;
+            }
+            if ["wrote", "know", "leaving", "back"].contains(&name.as_str()) {
+                program.pin(pins.join("programs").join(name))?;
             }
         }
         Ok(std::fs::create_dir(pins.join(build()))?)
+    }
+
+    /// How many writes went by unseen. The kernel does not begin a program on a processor where it was cut into and is not done,
+    /// and counts how often that was.
+    pub fn missed(&self) -> anyhow::Result<u64> {
+        let mut about = libbpf_rs::libbpf_sys::bpf_prog_info::default();
+        let mut length = size_of_val(&about) as u32;
+        // SAFETY: the descriptor is ours, and the kernel writes no more than `length` bytes.
+        let failed = unsafe {
+            libbpf_rs::libbpf_sys::bpf_prog_get_info_by_fd(self.wrote.as_raw_fd(), &raw mut about, &raw mut length)
+        };
+        ensure!(failed == 0, "how many writes were missed: {}", std::io::Error::from_raw_os_error(-failed));
+        Ok(about.recursion_misses)
     }
 
     fn host(&self) -> anyhow::Result<RawHost> {

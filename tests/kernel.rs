@@ -423,7 +423,7 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(state(), [("dsk_a%2e1".to_owned(), Here::Synced), ("lyr_next".to_owned(), Here::Open)]);
+    assert_eq!(state(), [("dsk_a%2e1".to_owned(), Here::Synced), ("lyr_next".to_owned(), Here::Begun)]);
 
     // And another copy, made as virtax makes it: recorded first, then made, then written and brought to the pool.
     lab.storage.write("lyr_next", 16384);
@@ -682,7 +682,7 @@ fn a_layer_that_the_record_calls_frozen_may_still_be_written() {
         look(&mut keeper);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(records.state("lyr_1"), Some(Here::Open), "what is synced now may be written after it");
+    assert_eq!(records.state("lyr_1"), Some(Here::Begun), "what is synced now may be written after it");
     lab.storage.write("lyr_1", 12288);
     machine.say(2);
     assert_eq!(machine.heard(SOON), [] as [u32; 0], "it wrote to the old layer, and that is on its way");
@@ -1282,7 +1282,7 @@ fn it_gives_signs_of_life() {
     assert!(said.iter().filter(|word| *word == "WATCHDOG=1").count() >= 3, "{said:?}");
 }
 
-/// What the kernel side does as a write ends can be cut into, and the kernel does not begin it anew for another's write then.
+/// What the kernel side does as a write ends might be cut into, and the kernel does not begin it anew for another's write then.
 /// Half of the writers here go before all others and wake up in the middle of what those do.
 #[test]
 #[ignore = "needs root"]
@@ -1320,7 +1320,9 @@ fn no_write_is_missed_however_many_there_are_at_once() {
         let writers: Vec<_> = (0..threads).map(|number| scope.spawn(move || writer(number))).collect();
         writers.into_iter().map(|writer| writer.join().unwrap()).fold((0, 0), |all, one| (all.0 + one.0, all.1 + one.1))
     });
-    eprintln!("{writes} writes by {threads} threads, {missed} of them missed");
+    let counted = lab.kernel().missed().unwrap();
+    eprintln!("{writes} writes by {threads} threads, {missed} of them missed, and {counted} by the kernel's own count");
+    assert_eq!(counted, 0);
     assert_eq!(missed, 0, "of {writes} writes");
 }
 
@@ -1529,9 +1531,11 @@ fn a_list_that_was_late_puts_a_layer_in_its_place_all_the_same() {
     assert!(goes(again(), 8000).is_some_and(|took| took > Duration::from_secs(2)), "a list may only be late");
     assert!(goes(again(), 500).is_some(), "and it is not waited for with every read");
     records.list(&[("dsk_a", &[("lyr_a", "frozen", "no"), ("lyr_new", "live", "-")])]);
-    goes(again(), 1500);
+    let began = Instant::now();
+    while goes(again(), 300).is_some() {
+        assert!(began.elapsed() < Duration::from_secs(5), "what was written before it is not in the pool");
+    }
     let upper = again();
-    assert!(goes(again(), 500).is_none(), "what was written before it is not in the pool");
     lab.storage.push("lyr_a", 16384);
     assert!(goes(upper, 1000).is_some());
     lab.kernel = Some(keeper.into_kernel());

@@ -148,6 +148,8 @@ pub struct Keeper {
     /// When the layers' files were read last; those that had more in them than was seen being written, and those that still
     /// had when they were read again.
     checked: Instant,
+    /// How many writes the kernel side had not seen by then.
+    missed: u64,
     ahead: BTreeMap<String, u64>,
     unseen: BTreeSet<String>,
     /// Layers that could not be noted as open. Their machines are silent until they are.
@@ -275,6 +277,7 @@ impl Keeper {
             owed: None,
             left,
             checked: Instant::now(),
+            missed: 0,
             ahead: BTreeMap::new(),
             unseen: BTreeSet::new(),
             unnoted: BTreeSet::new(),
@@ -635,6 +638,15 @@ impl Keeper {
     /// otherwise look like one that has nothing on its way.
     fn check_seen(&mut self) -> anyhow::Result<()> {
         self.checked = Instant::now();
+        let missed = self.kernel.missed()?;
+        if missed > self.missed {
+            eprintln!(
+                "{} writes went by unseen: what was said right after them did not wait for them",
+                missed - self.missed
+            );
+            self.missed = missed;
+            self.loosen();
+        }
         let mut found = BTreeMap::new();
         for layer in self.kernel.layers()?.into_iter().filter(|layer| layer.known) {
             let (end, pushed) = files::found(&self.places.layers.join(&layer.name))?;
