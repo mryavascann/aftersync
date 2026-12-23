@@ -144,7 +144,12 @@ impl Home {
                 state.layers.len(),
                 self.0.join("open.json").display()
             );
-            Mended::SetAside(self.move_short_ones(layers, &state)?)
+            match self.move_short_ones(layers, &state)? {
+                none if none.is_empty() => {
+                    Mended::Nothing("the server died, and nothing is left here of what was being written")
+                }
+                some => Mended::SetAside(some),
+            }
         };
         // No gate stands after a start. This comes before the note that all is mended.
         self.loosen()?;
@@ -344,6 +349,17 @@ mod tests {
         assert_eq!(server.here(), ["%held", "lyr_frozen", "lyr_image"]);
         assert_eq!(std::fs::read(server.at.join("aftersync-aside/one/lyr_live/0")).unwrap(), b"lyr_live");
         assert_eq!(server.home.mend(&server.layers, "two").unwrap(), Mended::Nothing("the server has not been down"));
+    }
+
+    #[test]
+    fn a_server_that_lost_its_disk_has_nothing_to_set_aside() {
+        let server = Server::new("lost", &LAYERS);
+        for (layer, _) in LAYERS {
+            std::fs::remove_dir_all(server.layers.join(layer)).unwrap();
+        }
+        let mended = server.home.mend(&server.layers, "two").unwrap();
+        assert_eq!(mended, Mended::Nothing("the server died, and nothing is left here of what was being written"));
+        assert!(!server.at.join("aftersync-aside").exists());
     }
 
     /// Virtax reads a layer from the pool when its record says that this server had it. Without one, a frozen layer that the

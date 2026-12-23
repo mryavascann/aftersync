@@ -38,9 +38,11 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
 #define ROOM 20000			/* frames of one machine that may wait */
 #define SOONEST 50000ULL		/* ns between two looks at a frame that waits */
 #define LATEST 1000000ULL
-/* Frames let go and not back at the tap yet: more at once than the kernel has room for on their way (netdev_max_backlog,
- * which all machines share) would be thrown away. */
-#define ABROAD 32
+/* Frames let go and not back at the tap yet. The kernel has room for a thousand on their way (netdev_max_backlog, which all
+ * machines share), takes 64 of them at a time, and throws away what is too much. Each of ours goes through there twice, and
+ * once more where a machine is reached over a pair of cards; a large one may be cut into frames of PART bytes for that. */
+#define ABROAD 16
+#define PART 1500
 #define PAUSE 20000ULL			/* ns until those are looked at again */
 #define LOST 1000000ULL			/* ns after which one that is not back will not come */
 
@@ -70,6 +72,7 @@ struct frame {
 	struct sk_buff __kptr *skb;
 	struct bpf_list_node node;
 	__u64 epoch, since;
+	__u32 size, pad;
 };
 
 #define __contains(name, member) __attribute__((btf_decl_tag("contains:" #name ":" #member)))
@@ -447,6 +450,7 @@ int BPF_PROG(enqueue, struct sk_buff *skb, struct Qdisc *sch, struct bpf_sk_buff
 	/* Read after the frame came, so never less than what was written before the machine said it. */
 	f->epoch = __sync_fetch_and_add(&h->epoch, 1);
 	f->since = bpf_ktime_get_ns();
+	f->size = size;
 	skb = bpf_kptr_xchg(&f->skb, skb);
 	if (skb)
 		bpf_qdisc_skb_drop(skb, to_free);
@@ -471,6 +475,7 @@ struct sk_buff *BPF_PROG(dequeue, struct Qdisc *sch)
 	struct gate *g = bpf_map_lookup_elem(&gates, &side);
 	__u64 epoch = 0, since = 0, now, wait;
 	struct sk_buff *skb = NULL;
+	__u32 size = 0, abroad;
 	struct bpf_list_node *n;
 	struct frame *f;
 
@@ -481,6 +486,7 @@ struct sk_buff *BPF_PROG(dequeue, struct Qdisc *sch)
 	if (n) {
 		epoch = frame_of(n)->epoch;
 		since = frame_of(n)->since;
+		size = frame_of(n)->size;
 	}
 	bpf_spin_unlock(&g->lock);
 	WRITE_ONCE(g->since, since);
@@ -494,7 +500,8 @@ struct sk_buff *BPF_PROG(dequeue, struct Qdisc *sch)
 		bpf_qdisc_watchdog_schedule(sch, now + wait, 0);
 		return NULL;
 	}
-	if (((g->given - READ_ONCE(g->back)) & NUMBER) >= ABROAD && now - g->given_at < LOST) {
+	abroad = (g->given - READ_ONCE(g->back)) & NUMBER;
+	if (abroad && abroad >= ABROAD / (1 + size / PART) && now - g->given_at < LOST) {
 		bpf_qdisc_watchdog_schedule(sch, now + PAUSE, 0);
 		return NULL;
 	}
