@@ -2,8 +2,8 @@
 
 cut.py OUT KINDxN...: every KIND is done N times with plain virtax and N times with aftersync, by turns. How the server dies:
   gone     with all it had of its machines' disks: only the pool is left, and what the control node knows
-  store    with all the storage server and aftersync had there. virtax then stops the machine, and refuses its disk, as the pool may
-           lack what was written last. That is seen first; then the storage server is told to go on with what the pool has
+  store    with all the storage server and aftersync had there. virtax then does not serve the disk, as the pool may lack what was
+           written last. That is seen first; then the storage server is made to go on with what the pool has
   silent   as gone, when the pool had not answered for 3 s
   power    what was not synced to its disk is lost
   copy     the same, right after a copy of the machine was taken
@@ -61,28 +61,24 @@ def whole_there(names, limit=60):
     raise RuntimeError(f"the pool does not have all of {names} whole")
 
 
-def refused(ours, limit=90):
-    """The server comes up with nothing of what the storage server and aftersync had there: virtax stops the machine. Says why."""
+def refused(ours, limit=40):
+    """The server comes up with nothing of what the storage server and aftersync had there: virtax does not serve the disk. Says why."""
     began = host("date '+%F %T'"); host(f"rm -rf {STORE}/* {HOME}/*")
     if ours.on: ours.mend()
     must(f"systemctl start {UNITS}")
     for _ in range(limit * 2):
-        said = host(f"journalctl -u virtax-worker --since '{began}' --no-pager -o cat | grep -m1 'the machine is stopped: the storage server does not serve'")
-        if said: return re.sub(r"\x1b\[[0-9;]*m", "", said)
+        said = host(f"journalctl -u virtax-storage --since '{began}' --no-pager -o cat | grep -m1 'so it is not served here'")
+        if said: said = re.sub(r"\x1b\[[0-9;]*m", "", said); rec("virtax, when all of its store is gone", said); return said
         time.sleep(.5)
     raise RuntimeError("virtax did not refuse the disk")
 
 
 def go_on(ours):
-    """What a server's owner does who knows that the pool lacks nothing that counts."""
+    """What the server's owner does who knows that the pool lacks nothing that counts: to a storage server that finds this
+    directory its store is no new one."""
     must("systemctl stop virtax-worker virtax-storage"); host(f"rm -rf {STORE}/*"); must(f"mkdir {STORE}/layers")
     if ours.on: ours.mend()
     must("systemctl start virtax-storage virtax-worker")
-    for _ in range(60):
-        said = vx("machine", "start", M, js=False, check=False)
-        if not said.returncode: return
-        time.sleep(1)
-    raise RuntimeError(f"the machine does not start: {said.stderr.decode()[-400:]}")
 
 
 def once_more(ours, path):

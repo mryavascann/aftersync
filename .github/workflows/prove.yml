@@ -13,6 +13,7 @@ jobs:
           - { name: far, far: 5, run: "cut.py out/far.json gonex4 silentx2 powerx3 copyx3 quietx2" }
           - { name: far-hard, far: 5, run: "cut.py out/far-hard.json alonex3 stuckx2 offx1" }
           - { name: whole, far: "", run: "cut.py out/whole.json wholex3" }
+          - { name: store, far: 5, run: "cut.py out/store.json storex2" }
           - { name: parts, far: 5, run: "parts.py out/parts.json 2" }
           - { name: order-near, far: "", run: "order.py out/order-near.json gone@600x2 power@300x2" }
           - { name: order-far, far: 5, run: "order.py out/order-far.json gone@100x2 power@100x2" }
