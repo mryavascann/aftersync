@@ -10,7 +10,8 @@ jobs:
       matrix:
         include:
           - { name: near, far: "", run: "cut.py out/near.json gonex5 powerx4 copyx4 quietx3 alonex3" }
-          - { name: far, far: 5, run: "cut.py out/far.json gonex4 powerx3 copyx3 quietx2 alonex3 stuckx2 offx1" }
+          - { name: far, far: 5, run: "cut.py out/far.json gonex4 powerx3 copyx3 quietx2" }
+          - { name: far-hard, far: 5, run: "cut.py out/far-hard.json alonex3 stuckx2 offx1" }
           - { name: whole, far: "", run: "cut.py out/whole.json wholex3" }
           - { name: order-near, far: "", run: "order.py out/order-near.json gone@600x2 power@300x2" }
           - { name: order-far, far: 5, run: "order.py out/order-far.json gone@100x2 power@100x2" }

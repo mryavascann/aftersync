@@ -40,7 +40,7 @@ def cuts():
     how = dict(gone="with its machines' disks; only the pool is left", power="the power goes", copy="the power goes, just after a copy of the machine was taken", quiet="the power goes, after a second in which the pool had all",
                alone="with its machines' disks, and aftersync's own program was dead before it")
     how["stuck"] = "the power goes, when its pool had not answered for 6 s and the machine's disk was copied twice meanwhile"
-    how["whole"] = "the same, but aftersync's own program dies first and the pool answers again before the power goes; then all of the disk is read, and the power goes once more"
+    how["whole"] = "the power goes, when the disk was copied twice while its pool did not answer, and aftersync's own program died before the pool had the copied layers; then all of the disk is read, and the power goes once more"
     how |= {"a database on two disks": "with its machines' disks; the database was on two of them", "the pool silent for 8 s, then the server gone": "with its machines' disks, when its pool had not answered for 8 s"}
     cell, broken = {}, {}
     for pool, (kind, side, what), value in each(r"(\w+), (plain virtax|with aftersync): (told|told and gone|the table and its index are whole)"):
