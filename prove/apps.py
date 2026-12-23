@@ -73,7 +73,8 @@ def cut(app, on, k, clients=1, machine_only=False):
     for p in asking: p.kill()
     NEXT[app] += 1000 * clients
     if not machine_only: come_back("gone", ours)
-    else: time.sleep(2); print(host(f"vx machine list; for m in {' '.join(M.values())}; do vx machine start $m --wait; done"))
+    else:       # virtax takes a while to see that they are dead, and starts none that it holds for running
+        for m in M.values(): until(lambda: must(f"vx machine start {m} --wait"), 60)
     rs = [json.loads(until(lambda: ask(app, path, "check"))) for path in paths]; roomy()
     r = dict(told=sum(r["told"] for r in rs), gone=sum(len(r["gone"]) for r in rs), behind_kib=left)
     if not r["told"]: raise RuntimeError(f"{app} said of nothing that it is stored")
