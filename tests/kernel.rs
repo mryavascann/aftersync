@@ -566,6 +566,9 @@ fn a_new_layer_is_kept_from_the_storage_server_until_its_gate_knows_of_it() {
     std::fs::remove_dir_all(layers).unwrap();
 }
 
+type Row<'a> = (&'a str, &'a str, &'a str);
+type Rows<'a> = &'a [Row<'a>];
+
 /// Records of machines and disks of our own making, for a keeper to read.
 struct Records {
     home: PathBuf,
@@ -579,7 +582,7 @@ impl Records {
     }
 
     /// Every disk with its layers from the bottom up: name, `frozen` or `live`, whether it is whole.
-    fn list(&self, disks: &[(&str, &[(&str, &str, &str)])]) {
+    fn list(&self, disks: &[(&str, Rows)]) {
         let mut listing = String::new();
         for (disk, layers) in disks {
             listing += &format!("DISK\t{disk}\nOPEN\tworker-0\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\n");
@@ -732,7 +735,7 @@ fn a_machine_with_more_layers_than_a_gate_can_watch_stops_nobody_else() {
     let mut lab = Lab::new();
     let (records, machine, other) = (Records::new(&lab), Machine::new(1), Machine::new(2));
     let names: Vec<String> = (0..70).map(|number| format!("lyr_{number:02}")).collect();
-    let chain = |whole: usize| -> Vec<(&str, &str, &str)> {
+    let chain = |whole: usize| -> Vec<Row> {
         names
             .iter()
             .enumerate()
