@@ -1,5 +1,5 @@
 """Puts what the experiments found into the README, between its markers. Takes only runs that ended, in which aftersync kept its
-promise, and that were all made of one state of this repository; and leaves no table without them.
+promise, and that were all made with the same program; and leaves no table without them.
 
 readme.py NUMBERS: a directory with the results of every job, as the workflow leaves them. What `./prove.sh short` left is in
                    NUMBERS/short"""
@@ -10,7 +10,13 @@ found = {}
 for path in sorted(glob.glob(f"{sys.argv[1]}/**/*.json", recursive=True)):
     with open(path) as f: found[path] = json.load(f)
 if bad := [p for p, r in found.items() if not (r["about"]["ended"] and r["about"].get("good"))]: sys.exit(f"these did not end well: {bad}")
-if len(made := {(r["about"]["commit"], r["about"]["virtax"]) for r in found.values()}) != 1: sys.exit(f"these are not of one state: {made}")
+PRODUCT = ("src", "build.rs", "Cargo.toml", "Cargo.lock", "install", "install.sh")
+
+
+def product(commit): return subprocess.run(["git", "rev-parse", *[f"{commit}:{part}" for part in PRODUCT]], capture_output=True, text=True, check=True).stdout
+
+
+if len(made := {(product(r["about"]["commit"]), r["about"]["virtax"]) for r in found.values()}) != 1: sys.exit(f"these are not of one state: { {p: r['about']['commit'] for p, r in found.items()} }")
 short = [p for p in found if os.path.basename(os.path.dirname(p)) == "short"]
 NEAR, FAR = "near", "far"
 
@@ -63,9 +69,9 @@ def picture():
     """The death that the picture shows, recorded for the video."""
     for path, r in found.items():
         if PLAIN in r and "rows" in r[PLAIN]:
-            a, b, away = r[PLAIN], r[WITH], r["about"]["a_synced_write_to_the_pool_ms"]
-            return (f"One death on each side: the disk is lost, and the pool is {away:.0f} ms away. Plain virtax lost {a['gone']:,} of {a['told']:,} acknowledged rows, aftersync {b['gone']} of {b['told']:,}, "
-                    f"although its own program had been killed {b['died_s'] - b['killed_s']:.0f} s before ([every row](prove/{'/'.join(path.replace(os.sep, '/').split('/')[-3:])})).")
+            a, b = r[PLAIN], r[WITH]
+            return (f"One death on each side: the pool beside the server stops answering, and {a['died_s'] - a['silenced_s']:.0f} s later the server's disk is lost. Plain virtax went on acknowledging rows and lost {a['gone']:,} of {a['told']:,}. "
+                    f"With aftersync the clients waited, and none of {b['told']:,} was lost, although its own program had been killed {b['died_s'] - b['killed_s']:.1f} s before ([every row](prove/{'/'.join(path.replace(os.sep, '/').split('/')[-3:])})).")
     return ""
 
 
