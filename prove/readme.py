@@ -81,7 +81,7 @@ def more(): return lost([(kind, pool) for kind in DEATHS for pool in (FAR, NEAR)
 
 def total():
     ours = [c for (_, _, side), c in deaths().items() if side == WITH]
-    return f"With aftersync the server died {sum(len(c['told']) for c in ours)} times in all, these and the ones below, with {sum(sum(c['told']) for c in ours):,} acknowledged rows. None was lost."
+    return f"With aftersync the server died {sum(len(c['told']) for c in ours)} times in all, in this table and the folded one below, with {sum(sum(c['told']) for c in ours):,} acknowledged rows. None was lost."
 
 
 def rates():

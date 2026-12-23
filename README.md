@@ -1,10 +1,12 @@
 # aftersync
 
-**aftersync holds back what a virtax machine sends over the network until everything the machine wrote before it has reached the pool, the shared storage behind its disks.** When the server dies, every row that a client saw acknowledged is still there. Nothing changes inside the machine, and virtax runs unmodified.
+**aftersync holds back what a virtax machine sends over the network until the pool, the shared storage behind its disks, has everything the machine had written by then.** When the server dies, every row that a client saw acknowledged is still there. Nothing changes inside the machine, and virtax runs unmodified.
 
 A database acknowledges a commit once its disk has confirmed a flush. On virtax a flush [returns as soon as the storage server has the write](https://docs.virtax.dev/internals/storage), and the write reaches the pool in the background. That keeps a machine's disk fast. It also means that a server that dies [loses what it had not pushed, at most 2 GiB per disk](https://docs.virtax.dev/concepts/disks): the rows are gone, and the client still has their acknowledgement.
 
-Making every flush wait for the pool would close that, at the price of a wait per flush. aftersync lets the machine run on and delays only what it sends: one wait per reply, however many flushes led to it. The gate is a packet queue written in eBPF, one per machine, and it keeps working when aftersync's own program is dead.
+Making every flush wait for the pool would close that, at the price of a wait per flush. aftersync lets the machine run on and delays only what it sends: one wait per reply, however many flushes led to it. Each machine gets a gate for that, a packet queue written in eBPF, which keeps working when aftersync's own program is dead.
+
+Held replies alone were not enough. While testing we found [two more ways](#two-holes-we-found-on-the-way) in which a server's death loses acknowledged rows or their order, and aftersync closes those as well.
 
 ## What is lost when a server dies
 
@@ -14,11 +16,13 @@ Making every flush wait for the pool would close that, at the price of a wait pe
 One death on each side: the pool beside the server stops answering, and 3 s later the server's disk is lost. Plain virtax went on acknowledging rows and lost 12,120 of 27,806. With aftersync the clients waited, and none of 8,522 was lost, although its own program had been killed 4.5 s before ([every row](prove/numbers/silent-0/silent-0.json)).
 <!-- /picture -->
 
-Eight clients in a network namespace of their own add rows to an unmodified Postgres in a virtax machine, and write down every row that was acknowledged. The server dies while they do. It comes back, the machine starts, and we count which acknowledged rows are missing. Plain virtax and aftersync take turns on the same server.
+Eight clients in a network namespace of their own add rows to an unmodified Postgres in a virtax machine, and write down every row that was acknowledged. In the middle of that the server dies. It comes back, the machine starts, and we count which acknowledged rows are missing. Plain virtax and aftersync take turns on the same server.
+
+The pool is a loop device of its own in the same server: "beside the server" in the tables. For "10 ms away", device-mapper delays that device until a synced write to it takes 10 ms.
 
 Each cell says how many acknowledged rows were **lost**, of how many, added up over the deaths in the last column.
 
-| How the server dies | Pool | Plain virtax | With aftersync | Deaths, each |
+| How the server dies | Pool | Plain virtax | With aftersync | Deaths on each side |
 |---|---|---|---|---|
 <!-- cuts -->
 | Disk lost | 10 ms away | **175** of 53,305 | **0** of 2,546 | 4 |
@@ -29,16 +33,14 @@ Each cell says how many acknowledged rows were **lost**, of how many, added up o
 <!-- /cuts -->
 
 <!-- total -->
-With aftersync the server died 54 times in all, these and the ones below, with 256,446 acknowledged rows. None was lost.
+With aftersync the server died 54 times in all, in this table and the folded one below, with 256,446 acknowledged rows. None was lost.
 <!-- /total -->
 
 "Disk lost" deletes everything the storage server had on the server's own disk, and virtax reads the machine's disk from the pool again. A "power cut" leaves the server's disk, with only what had been synced to it. We simulate one: the file system is shut down without writing anything more (`EXT4_IOC_SHUTDOWN`), every virtax process is killed, the file system is mounted again and virtax starts. That can lose far more than a lost disk, because virtax then trusts its local copy, [which may be much older than the pool's](#two-holes-we-found-on-the-way).
 
-The pool is a disk of its own on the same server. For "10 ms away", device-mapper delays it until a synced write takes 10 ms.
-
 <details><summary>More ways to die, and the same ones with the pool elsewhere</summary>
 
-| How the server dies | Pool | Plain virtax | With aftersync | Deaths, each |
+| How the server dies | Pool | Plain virtax | With aftersync | Deaths on each side |
 |---|---|---|---|---|
 <!-- more -->
 | Disk lost | beside the server | **6,400** of 91,210 | **0** of 52,030 | 5 |
@@ -58,7 +60,7 @@ The pool is a disk of its own on the same server. For "10 ms away", device-mappe
 
 </details>
 
-The price is latency. Each of the eight clients waits for its reply before it sends the next row:
+The price is latency. Each of the eight clients waits for its reply before it sends the next row, so they also get fewer rows in:
 
 | Pool | | Plain virtax | With aftersync |
 |---|---|---|---|
@@ -69,7 +71,7 @@ The price is latency. Each of the eight clients waits for its reply before it se
 | 10 ms away | Rows a second, all eight | 3,855 | 188 |
 <!-- /rates -->
 
-A push to the pool that is 10 ms away takes about 20 ms, and what is written while one is under way goes with the next. So a reply waits for one push or for two.
+A push to the pool that is 10 ms away takes about 20 ms, and what is written while one is under way goes with the next. So a reply waits for one push or for two; here most waited for two.
 
 ## Two holes we found on the way
 
@@ -86,7 +88,7 @@ Here a program writes numbered 64 KiB records and flushes each before the next. 
 
 **A local copy that is shorter than the pool's.** After a power cut, virtax opens the copy of a layer on the server's own disk if there is one. Nothing had synced that copy, so it may end earlier than the pool's, and a server can lose rows that were already safe in the pool. Before the storage server starts, `aftersync mend` sets such a copy aside, and virtax reads the layer from the pool. The copy is kept for a day.
 
-Holding replies does not help against that, and setting copies aside does not help when the pool is behind. Each loses what the other keeps. Here the pool is 10 ms away, and every cell adds up two deaths:
+Holding replies does not help against that: the rows are in the pool, and virtax does not look there. Setting copies aside does not help when the pool is behind. It takes both. Here the pool is 10 ms away, and every cell adds up two deaths:
 
 | How the server dies | Neither | Replies held only | Copies set aside only | Both |
 |---|---|---|---|---|
@@ -106,7 +108,7 @@ git clone https://github.com/mryavascann/aftersync && cd aftersync
 
 Without such a server: fork this repository and start the workflow `one-command` under Actions. It does the same on a GitHub runner.
 
-The script makes the server a virtax node, runs the clients in a network namespace, kills virtax four times as described above, and prints what is lost:
+The script makes the server a virtax node, runs the clients in a network namespace, kills virtax four times as described above, and prints what is lost. "Intact" means that Postgres starts and its table and index agree, on whatever is still there:
 
 <!-- proof -->
 ```text
@@ -131,10 +133,10 @@ git clone https://github.com/mryavascann/aftersync && cd aftersync
 sudo ./install.sh            # the program built in this checkout, or else the released one, checked by its SHA-256
 sudo aftersync status        # what is held now, and for which layer
 sudo aftersync off           # releases everything and takes the gates away; `sudo aftersync on` puts them back
-sudo ./install.sh remove     # all of it goes, with the copies it set aside; machines and their disks are not touched
+sudo ./install.sh remove     # removes everything it installed and the copies it set aside, and touches no machine or disk
 ```
 
-To build it: `sudo apt install clang libbpf-dev libelf-dev zlib1g-dev`, then `cargo build --release` with Rust from [rustup.rs](https://rustup.rs). `off` lasts through a restart of virtax, until `on` or another `./install.sh`. Machines keep running and connections stay open while it is installed. Replies pause until what is already on its way is in the pool.
+To build it: `sudo apt install clang libbpf-dev libelf-dev zlib1g-dev`, then `cargo build --release` with Rust from [rustup.rs](https://rustup.rs). `off` lasts through a restart of virtax, until `on` or another `./install.sh`. Machines keep running and connections stay open while it is installed. Replies pause once, until the pool has caught up.
 
 ```text
 TAP              WAITING    OLDEST    WAITED      MEAN   LONGEST  DROPPED  WAITS FOR
@@ -149,9 +151,9 @@ It is one Rust program with its eBPF inside, and two systemd units.
 | aftersync's program is killed, or hangs | The gates are in the kernel and go on holding and releasing. systemd starts the program again a second later. Until then layers are pushed in virtax's own order, and a new layer, which nobody can assign to its machine yet, is waited for by every machine. |
 | The storage server restarts, or is killed | Machines keep running, as they do without aftersync. |
 | virtax is upgraded | `aftersync check` says whether the new version still writes the files we read. The installer asks it first and changes nothing if they do not fit. If the files ever hold writes that our eBPF program did not see, that machine's replies are held and the log says so. |
-| The pool stops answering | Machines run on, and their replies wait. After 10 s the log names the machine and how much it waits for. There is no time limit, since a reply released by one would be a promise that nothing backs; `aftersync off` releases everything at once. With or without aftersync, virtax makes a machine's writes wait when too much is not in the pool yet. |
+| The pool stops answering | Machines run on, and their replies wait. After 10 s the log names the machine and how much it waits for. There is no time limit: a reply released early could acknowledge a row that is then lost. `aftersync off` releases everything at once. With or without aftersync, virtax makes a machine's writes wait when too much is not in the pool yet. |
 | aftersync cannot read or do something | It logs that once, tries again, and holds only the machine concerned. |
-| aftersync is installed, switched off or upgraded | Replies sent while a machine has no gate are not protected: they carry the same risk as on plain virtax. `aftersync status` names every machine without a gate, and says so until what was written before the gate stood is in the pool. |
+| aftersync is installed, switched off or upgraded | Replies sent while a machine has no gate are not protected: they carry the same risk as on plain virtax. `aftersync status` names every machine without a gate, and says when the pool has not yet caught up with what was written before there was one. |
 
 ## How it works
 
@@ -178,7 +180,7 @@ What is held is what a machine sends through its network card. `vx machine exec`
 
 ## What it costs
 
-Milliseconds until the client has its reply: the medians of two turns. "Every flush waits" is virtax with [one function changed](prove/flush-waits.py), so that a flush returns only when the pool has it.
+Milliseconds until the client has its reply: the medians of two turns. The two pools were measured on different runners, so compare along a row, not down a column. "Every flush waits" is virtax with [one function changed](prove/flush-waits.py), so that a flush returns only when the pool has it.
 
 | | Flushes per reply | Pool | Plain virtax | With aftersync | Every flush waits |
 |---|---|---|---|---|---|
@@ -191,7 +193,7 @@ Milliseconds until the client has its reply: the medians of two turns. "Every fl
 | A small upload to Nextcloud | 41 | 10 ms away | 214 to 220 | 244 to 247 | 1,018 to 1,531 |
 <!-- /cost -->
 
-Where a reply takes one flush, as in Postgres, the two ways cost about the same. The more flushes it takes, the more aftersync saves.
+With one flush per reply and the pool beside the server, the two ways cost about the same. The more flushes a reply takes, and the farther away the pool is, the more aftersync saves.
 
 <!-- stream -->
 A download from a machine runs at 510 MB/s with aftersync and 516 without. While the machine also writes and flushes, 64 to 68 times a second, it is 406 MB/s with aftersync and 468 without.
@@ -201,7 +203,7 @@ A machine that writes faster than its pool can take has its replies wait for the
 
 ## What is new here
 
-Holding output until what is behind it is safe is an old idea: [external synchrony](https://www.usenix.org/legacy/events/osdi06/tech/nightingale/nightingale_html/index.html) in a file system (2006), [Remus](https://www.usenix.org/legacy/event/nsdi08/tech/full_papers/cully/cully_html/index.html) (2008) and [COLO in QEMU](https://www.qemu.org/docs/master/system/qemu-colo.html) with a second copy of the whole machine, [PipeCloud](https://users.cs.utah.edu/~kobus/docs/pipecloud.pdf) for the disks of Xen machines and a second site (2011), [output gates](https://blog.cloudflare.com/durable-objects-easy-fast-correct-choose-three/) in Durable Objects, and this month [an attempt in a gVisor fork](https://github.com/gfire-sigs/gvx/blob/main/docs/moonshot-external-synchrony.md). We found none that one can install under KVM machines and that needs no second copy of them. These parts are ours:
+Holding output until what is behind it is safe is an old idea: [external synchrony](https://www.usenix.org/legacy/events/osdi06/tech/nightingale/nightingale_html/index.html) in a file system (2006), [Remus](https://www.usenix.org/legacy/event/nsdi08/tech/full_papers/cully/cully_html/index.html) (2008) and [COLO in QEMU](https://www.qemu.org/docs/master/system/qemu-colo.html) with a second copy of the whole machine, [PipeCloud](https://users.cs.utah.edu/~kobus/docs/pipecloud.pdf) for the disks of Xen machines and a second site (2011), [output gates](https://blog.cloudflare.com/durable-objects-easy-fast-correct-choose-three/) in Durable Objects, and this month [an attempt in a gVisor fork](https://github.com/gfire-sigs/gvx/blob/main/docs/moonshot-external-synchrony.md). We found none that can be installed under running KVM machines without keeping a second copy of them. These parts are ours:
 
 - the hold is a packet queue in eBPF, which keeps working when the program that set it up is dead;
 - machines whose disks change layers while they talk: copies, points, sleep and wake;
@@ -217,7 +219,7 @@ Holding output until what is behind it is safe is an old idea: [external synchro
 | `src/order.rs` | the order of layers |
 | `src/mend.rs` | what happens at the start after a death |
 | `tests/kernel.rs` | tests against a real kernel, with a stand-in for the storage server |
-| `prove/` | the experiments. Each says at its top what it asks: `cut.py`, `parts.py`, `order.py`, `keys.py`, `apps.py`, `install.py`, `change.py`, `pause.py`, `stream.py`, `born.py` |
+| `prove/` | the experiments, each with its question in the first lines: `cut.py`, `parts.py`, `order.py`, `keys.py`, `apps.py`, `install.py`, `change.py`, `pause.py`, `stream.py`, `born.py` |
 
 `cargo test` needs no root; `cargo test --test kernel -- --ignored --test-threads=1` needs root and a 6.17 kernel. `.github/workflows/check.yml` runs both on every push.
 
