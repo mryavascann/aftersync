@@ -16,10 +16,10 @@ mod linux {
     use aftersync::keep::{self, Keeper, Places};
     use aftersync::kernel::{Kernel, UNNOTED, UNSEEN};
     use aftersync::mend::{self, Home, Mended};
-    use anyhow::Context;
+    use anyhow::{Context, ensure};
     use clap::{Parser, Subcommand};
 
-    /// Nothing leaves a virtax machine until what it wrote before is in the pool
+    /// Holds every reply of a virtax machine until what the machine wrote before it is in the pool
     #[derive(Parser)]
     #[command(version)]
     struct Flags {
@@ -47,22 +47,26 @@ mod linux {
 
     #[derive(Subcommand)]
     enum Command {
-        /// Keep a gate at every machine's tap; the gates stay when this ends
-        Run,
-        /// Show what waits, and what it waits for
+        /// Show what is held at every machine's gate, and what it waits for
         Status,
         /// Whether the virtax that is here writes what aftersync reads in the way it reads it: ask after virtax was changed
         Check,
-        /// Take every gate away; what machines say leaves at once again
+        /// Release all that is held and take every gate away, until `aftersync on`
         Off,
-        /// Before the storage server starts: if the server died, have what was open read from the pool
+        /// Put a gate at every machine again
+        On,
+        /// For systemd: keep a gate at every machine's tap; the gates stay when this ends
+        Run,
+        /// For systemd, before the storage server starts: if the server died, have what was open read from the pool
         Mend,
-        /// After the storage server has ended in order: note that all is on this server's disk
+        /// For systemd, after the storage server has ended: note that all is on this server's disk
         Close,
     }
 
     pub fn main() -> anyhow::Result<()> {
         let flags = Flags::parse();
+        // SAFETY: a plain call.
+        ensure!(unsafe { libc::geteuid() } == 0, "run it as root: what it reads is virtax's and the kernel's");
         let places = Places {
             layers: flags.layers.clone(),
             held: flags.held.clone(),
@@ -84,14 +88,14 @@ mod linux {
             }
             Command::Status => {
                 let Some(kernel) = Kernel::standing(&flags.pins)? else {
-                    println!("off: what machines say leaves at once");
+                    println!("{OFF}");
                     return Ok(());
                 };
                 status(&kernel, &flags.taps)?;
                 if flags.home.exists() && Home::new(&flags.home)?.is_loose() {
                     println!(
-                        "not all that machines said before their gates stood is in the pool yet: until it is, a power cut leaves \
-                         what it leaves without aftersync"
+                        "not all that was written before the gates stood is in the pool yet: until it is, replies that are \
+                         out already are as safe as without aftersync"
                     );
                     for layer in kernel.layers()?.iter().filter(|layer| layer.written > layer.durable) {
                         println!(
@@ -107,16 +111,26 @@ mod linux {
                 // It would put them back.
                 let _ = std::process::Command::new("systemctl").args(["stop", "aftersync.service"]).output();
                 if flags.home.exists() {
-                    loosen(&Home::new(&flags.home)?);
+                    let home = Home::new(&flags.home)?;
+                    if let Err(error) = home.off() {
+                        eprintln!("virtax's worker brings the gates back when it is started again: {error:#}");
+                    }
+                    loosen(&home);
                 }
-                Kernel::off(&flags.pins)
+                Kernel::off(&flags.pins)?;
+                println!("{OFF}");
+                Ok(())
+            }
+            Command::On => {
+                Home::new(&flags.home)?.on()?;
+                let started =
+                    std::process::Command::new("systemctl").args(["restart", "aftersync.service"]).status()?;
+                ensure!(started.success(), "systemd did not start aftersync.service");
+                println!("on: `aftersync status` shows the gates");
+                Ok(())
             }
             Command::Mend => {
-                let at_work = std::process::Command::new("systemctl")
-                    .args(["is-active", "--quiet", "virtax-storage.service"])
-                    .status()
-                    .is_ok_and(|status| status.success());
-                match Home::new(&flags.home)?.mend(&flags.layers, &mend::boot()?, at_work)? {
+                match Home::new(&flags.home)?.mend(&flags.layers, &mend::boot()?, storage_is_at_work())? {
                     Mended::Nothing(why) => println!("nothing to mend: {why}"),
                     Mended::SetAside(layers) => {
                         println!(
@@ -128,15 +142,27 @@ mod linux {
                 }
                 Ok(())
             }
-            Command::Close => Home::new(&flags.home)?.close(&flags.layers, &mend::boot()?),
+            Command::Close => Home::new(&flags.home)?.close(&flags.layers, &mend::boot()?, storage_is_at_work()),
         }
+    }
+
+    const OFF: &str = "off: replies leave at once. `aftersync on` puts the gates back";
+
+    /// How systemd says a unit does; empty when there is nobody to ask.
+    fn state(unit: &str) -> String {
+        let asked = std::process::Command::new("systemctl").args(["is-active", unit]).output();
+        asked.map(|asked| String::from_utf8_lossy(&asked.stdout).trim().to_owned()).unwrap_or_default()
+    }
+
+    fn storage_is_at_work() -> bool {
+        matches!(state("virtax-storage.service").as_str(), "active" | "reloading" | "refreshing")
     }
 
     /// What cannot be noted does not keep the gates from being made, nor from being taken away.
     fn loosen(home: &Home) {
         if let Err(error) = home.loosen() {
             eprintln!(
-                "that machines speak without a gate is not noted, and a power cut is mended as if they had not: {error:#}"
+                "it is not noted that replies leave without a gate, and a power cut is mended as if none had: {error:#}"
             );
         }
     }
@@ -149,12 +175,12 @@ mod linux {
         let layers = kernel.layers()?;
         for gate in kernel.gates()? {
             let waits = match &gate.layers {
-                None => "not told yet: nothing leaves".to_owned(),
+                None => "not told yet what is under it: all is held".to_owned(),
                 Some(names) if names.iter().any(|name| name == UNSEEN) => {
-                    "this virtax writes in a way this build does not see: nothing leaves".to_owned()
+                    "this virtax writes in a way this build does not see: all is held".to_owned()
                 }
                 Some(names) if names.iter().any(|name| name == UNNOTED) => {
-                    "a layer is not noted as open yet, and the log says why if it cannot be: nothing leaves".to_owned()
+                    "a layer is not noted as open yet, and the log says why if it cannot be: all is held".to_owned()
                 }
                 Some(names) => {
                     let on_its_way: Vec<String> = layers
@@ -182,10 +208,23 @@ mod linux {
                 gate.dropped
             );
         }
-        for (tap, at) in keep::taps(taps)? {
-            if kernel.is_stopped(at) && !kernel.is_gated(at) {
-                println!("{tap:<16}its gate could not be made whole, the log says why: nothing leaves");
+        let taps = keep::taps(taps)?;
+        for (tap, at) in &taps {
+            match (kernel.is_stopped(*at), kernel.is_gated(*at)) {
+                (true, false) => {
+                    println!("{tap:<16}its gate is being made: all is held. If this stays, the log says why")
+                }
+                (false, _) => println!("{tap:<16}no gate: its replies leave at once"),
+                (true, true) => {}
             }
+        }
+        if taps.is_empty() {
+            println!("no machine runs here");
+        }
+        if let left @ ("inactive" | "failed") = state("aftersync.service").as_str() {
+            println!(
+                "aftersync.service is {left}: these gates go on, and a new machine gets none. `aftersync on` starts it"
+            );
         }
         let look = kernel.look()?;
         if look.strangers > 0 {

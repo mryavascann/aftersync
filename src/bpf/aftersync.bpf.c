@@ -97,7 +97,8 @@ struct host {
 	__u32 strangers;		/* layers written that nobody has told us whose they are */
 	__u64 epoch;
 	__u64 blind;			/* times the pool had more than we saw written */
-	__u32 crowd, pad;		/* strangers that no slot was free for: with any, nothing leaves */
+	__u32 crowd;			/* strangers that no slot was free for: with any, nothing leaves */
+	__u32 open;			/* the gates are being taken away: all goes, whatever it needs */
 };
 
 struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(max_entries, 1); __type(key, __u32); __type(value, struct host); } hosts SEC(".maps");
@@ -373,7 +374,11 @@ static __always_inline bool settled(__u32 side, __u64 epoch)
 	struct scope *s;
 	struct slot *slot;
 
-	if (!h || READ_ONCE(h->crowd))
+	if (!h)
+		return false;
+	if (READ_ONCE(h->open))
+		return true;
+	if (READ_ONCE(h->crowd))
 		return false;
 	/* The slots before the scope: a layer gets into the scope first, and out of its slot then. */
 	for (i = 0; READ_ONCE(h->strangers) && i < SLOTS; i++) {

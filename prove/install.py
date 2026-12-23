@@ -5,11 +5,13 @@ things are done to, and a neighbour.
 install.py OUT"""
 import os, re, time
 
+import node
 from node import *
 from pg import *
 from vx import RES, end, ex, rec, vx
 
-OURS, ASIDE = "/usr/local/bin/aftersync", "/var/lib/virtax/storage/aftersync-aside"
+node.OURS = OURS = "/usr/local/bin/aftersync"
+ASIDE = "/var/lib/virtax/storage/aftersync-aside"
 good = True
 
 
@@ -58,7 +60,7 @@ def in_order():
     by_hand()
     for m in (M, NEIGHBOUR): vx("machine", "stop", m, "--wait")
     must(f"systemctl stop aftersync {UNITS}"); must("systemctl stop aftersync-mend"); noted = os.path.exists(f"{HOME}/closed")
-    other_boot(); must(f"{OURS} {FORGET}")
+    other_boot(); forget()
     must(f"systemctl start {UNITS} aftersync"); [vx("machine", "start", m, "--wait") for m in (M, NEIGHBOUR)]
     return dict(noted=noted, said=host("journalctl -u aftersync-mend -n 3 --no-pager -o cat"))
 

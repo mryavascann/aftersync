@@ -496,15 +496,15 @@ impl Keeper {
                         .map(|layer| layer.written.saturating_sub(layer.durable))
                         .sum();
                     eprintln!(
-                        "{}: what it says has waited {:.0?}, for {} KiB that the storage server has not brought to the pool; \
-                         `aftersync off` lets it go",
+                        "{}: its replies have waited {:.0?}, for {} KiB that the storage server has not brought to the pool; \
+                         `aftersync off` releases them",
                         gate.tap,
                         gate.oldest,
                         left.div_ceil(1024)
                     );
                 }
             } else if gate.oldest < IDLE && self.stuck.remove(&gate.tap) {
-                eprintln!("{}: what it says leaves again", gate.tap);
+                eprintln!("{}: its replies leave again", gate.tap);
             }
         }
         Ok(())
@@ -637,7 +637,7 @@ impl Keeper {
     fn note_loose(&mut self) {
         if !self.home.is_loose() {
             let noted = self.home.loosen();
-            self.told("the note that machines spoke without a gate", noted);
+            self.told("the note that replies left without a gate", noted);
         }
     }
 
@@ -719,7 +719,7 @@ impl Keeper {
                     "{name}: not all of it is in the pool, and nobody brings it there; what is here of it is kept"
                 );
             }
-            eprintln!("every gate stands, and all that was said before they did is in the pool");
+            eprintln!("every gate stands, and all that was written before they did is in the pool");
         }
         Ok(())
     }
@@ -732,10 +732,7 @@ impl Keeper {
         let more = missed > self.missed;
         let before = std::mem::replace(&mut self.missed_told, missed);
         if missed > before {
-            eprintln!(
-                "{} writes went by unseen: what was said right after them did not wait for them",
-                missed - before
-            );
+            eprintln!("{} writes went by unseen: replies sent right after them did not wait for them", missed - before);
             self.loosen();
         }
         let (mut found, mut read) = (BTreeMap::new(), Ok(()));
@@ -765,12 +762,12 @@ impl Keeper {
             }
             if end == u64::MAX {
                 eprintln!(
-                    "{name}: its files could not be read; nothing leaves the machine; `aftersync off` lets it go"
+                    "{name}: its files could not be read; all its machine sends is held; `aftersync off` releases it"
                 );
             } else {
                 eprintln!(
                     "{name}: {end} bytes are in its files, and not all of them were seen being written: this virtax writes in a \
-                     way this build does not see, and nothing leaves the machine; `aftersync off` lets it go"
+                     way this build does not see, and all its machine sends is held; `aftersync off` releases it"
                 );
             }
         }
@@ -970,9 +967,9 @@ impl Keeper {
                 continue;
             }
             let silent = self.kernel.is_stopped(*index);
-            let gate = if silent { gate.context("nothing leaves the machine until it stands") } else { gate };
+            let gate = if silent { gate.context("all the machine sends is held until it stands") } else { gate };
             if self.told(&format!("the gate at {tap}"), gate).is_some() {
-                eprintln!("{tap}: a gate is there; {left} frames had left before");
+                eprintln!("{tap}: a gate is there; {left} packets had left before");
             }
         }
         for gone in gated.into_iter().filter(|index| !there.values().any(|tap| tap == index)) {

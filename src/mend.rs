@@ -53,7 +53,7 @@ pub enum Mended {
 }
 
 /// Why nothing is set aside while [`Home::is_loose`].
-pub const LOOSE: &str = "machines spoke without a gate, and what is here is all there is of what they said";
+pub const LOOSE: &str = "replies left without a gate, and what is here may be all there is of what they stand for";
 
 /// Why nothing is set aside from under a storage server that runs: aftersync was away as the server came up.
 pub const AT_WORK: &str = "the storage server is at work already, with what is here";
@@ -116,8 +116,23 @@ impl Home {
         self.remove("loose")
     }
 
+    /// Notes that the server's owner wants no gates. Our unit does not start while the note is there.
+    pub fn off(&self) -> anyhow::Result<()> {
+        let note = || {
+            File::create(self.0.join("off"))?.sync_all()?;
+            self.sync()
+        };
+        note().context("the note `off`")
+    }
+
+    pub fn on(&self) -> anyhow::Result<()> {
+        self.remove("off")
+    }
+
     /// Notes that all is on this server's disk: the storage server has ended in this boot, and what it wrote is synced.
-    pub fn close(&self, layers: &Path, boot: &str) -> anyhow::Result<()> {
+    /// With the storage server `at_work` that would not be true for long.
+    pub fn close(&self, layers: &Path, boot: &str, at_work: bool) -> anyhow::Result<()> {
+        ensure!(!at_work, "the storage server is at work: nothing is noted");
         let disk = File::open(layers).with_context(|| layers.display().to_string())?;
         // SAFETY: the descriptor is ours and open.
         ensure!(
@@ -604,14 +619,14 @@ mod tests {
     #[test]
     fn nothing_is_touched_after_a_shutdown_in_order_and_the_note_of_it_holds_once() {
         let server = Server::new("closed", &LAYERS);
-        server.home.close(&server.layers, "one").unwrap();
+        server.home.close(&server.layers, "one", false).unwrap();
         assert_eq!(
             server.home.mend(&server.layers, "two", false).unwrap(),
             Mended::Nothing("the server was shut down in order")
         );
         assert_eq!(server.here(), ["lyr_frozen", "lyr_live", "lyr_other"]);
         server.home.tighten().unwrap();
-        server.home.close(&server.layers, "one").unwrap();
+        server.home.close(&server.layers, "one", false).unwrap();
         assert!(matches!(server.home.mend(&server.layers, "three", false).unwrap(), Mended::SetAside(_)));
     }
 }

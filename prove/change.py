@@ -32,7 +32,7 @@ def newer():
 
 def dies():
     """The server goes with all it had of its machines' disks, and boots again as an installed one does."""
-    kill_all(); host(f"systemctl kill -s KILL aftersync; systemctl stop {MINE}; rm -f {HOME}/closed; {OURS} {FORGET}"); host(f"rm -rf {LAYERS}/*"); other_boot()
+    kill_all(); host(f"systemctl kill -s KILL aftersync; systemctl stop {MINE}; rm -f {HOME}/closed"); forget(); host(f"rm -rf {LAYERS}/*"); other_boot()
 
 
 def round_(on, k, meanwhile=lambda: None):
@@ -72,7 +72,14 @@ try:
     if FAR != "0":
         rounds("the pool silent for 8 s, then the server gone", 1, silence)
         must("./install.sh"); fresh(space="far"); reached(); clients = Load("/tmp/stall.tsv"); time.sleep(2); silence(); time.sleep(20); pool(FAR); time.sleep(8); clients.stop(); r = after("/tmp/stall.tsv")
-        rec("the pool silent for a while", dict(said=[line for line in said(40).splitlines() if "waited" in line or "leaves again" in line][-2:], told=r["told"], gone=r["gone"])); good &= r["gone"] == 0
+        rec("the pool silent for a while", dict(said=[line for line in said(40).splitlines() if "waited" in line or "leave again" in line][-2:], told=r["told"], gone=r["gone"])); good &= r["gone"] == 0
+
+        # The way out. The clients have been waiting for a while, each on the connection it began with; and virtax's worker, that
+        # has our unit started with it, does not bring the gates back.
+        must("./install.sh"); fresh(space="far"); reached(); clients = Load("/tmp/off.tsv"); time.sleep(2); silence(); began = time.monotonic(); must(f"{OURS} off"); took = time.monotonic() - began; time.sleep(4)
+        first = next((x[2] for x in told("/tmp/off.tsv") if x[2] > began), None); must("systemctl restart virtax-worker"); time.sleep(3); off = host(f"{OURS} status"); must(f"{OURS} on"); time.sleep(2); on = host(f"{OURS} status")
+        rec("switched off while the pool is silent", dict(first_reply_after_ms=first and round((first - began) * 1e3), took_ms=round(took * 1e3), off=off, on=on.splitlines()[:3])); good &= bool(first) and first - began < 1 and off.startswith("off") and "virtax-x" in on
+        pool(FAR); time.sleep(8); clients.stop()
 
     # A third disk, that has something in it and is not written any more, does not keep the machine from being heard.
     must("./install.sh"); idle = vx("disk", "create", "1G", "--name", "idle")["id"]; vx("disk", "wait", idle, js=False); vx("machine", "plug", M, "block", "idle", idle)

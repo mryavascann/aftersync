@@ -7,8 +7,6 @@ from vx import ABOUT, RES, rec
 KEEP, HOME = "/var/lib/virtax", "/var/lib/aftersync"
 OURS = os.environ.get("AFTERSYNC", "target/release/aftersync")
 PLAIN, WITH = "plain virtax", "with aftersync"
-# Takes our side out of the kernel as a power cut does: it notes nothing, for there would have been no time to.
-FORGET = "--home /run/no-such-home off"
 
 
 def host(command, timeout=120):
@@ -21,6 +19,12 @@ def must(command, timeout=120):
     r = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=timeout)
     if r.returncode: raise RuntimeError(f"{command} -> {r.returncode}: {(r.stdout + r.stderr)[-600:]}")
     return (r.stdout + r.stderr).strip()
+
+
+def forget():
+    """Takes our side out of the kernel as a power cut does: the packets that waited are gone with it, and nothing is noted."""
+    for card in re.findall(r"\bas\d+(?=@)", host("ip -br link")): must(f"ip link del {card}")
+    must(f"{OURS} --home /run/no-such-home off")
 
 
 UNITS = " ".join(host("systemctl list-units --plain --no-legend --type=service 'virtax*' | awk '{print $1}'").split())
@@ -53,7 +57,7 @@ class Ours:
 
     def reboot(self):
         """All the server's memory held is gone, and it comes up as a server that booted again."""
-        self.kill(); must(f"{OURS} {FORGET}")
+        self.kill(); forget()
 
     def mend(self):
         other_boot()

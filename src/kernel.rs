@@ -8,9 +8,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use libbpf_rs::{MapCore, MapFlags, MapHandle, ObjectBuilder, Program, RingBufferBuilder};
 
 /// As `NAME` and `LAYERS` on the kernel side.
@@ -19,6 +19,12 @@ const LAYERS: usize = 64;
 /// What `know` says of a layer that is being made.
 const AGAIN: u32 = 2;
 const QUEUE: &str = "aftersync";
+/// The numbers of the frames sent through a queue, as `NUMBER` on the kernel side.
+const NUMBER: u32 = 0x0fff_ffff;
+/// How long what waits has to get out once it is let go: it takes milliseconds, unless the server is very busy.
+const OUT: Duration = Duration::from_secs(3);
+/// After this one that left its queue and is not back at the tap was lost on the way.
+const LOST: Duration = Duration::from_millis(50);
 
 /// A layer that never is, in the scope of a machine that nothing may leave: what it writes is not seen.
 pub const UNSEEN: &str = "%unseen";
@@ -38,7 +44,7 @@ struct RawHost {
     epoch: u64,
     blind: u64,
     crowd: u32,
-    pad: u32,
+    open: u32,
 }
 
 #[repr(C)]
@@ -238,7 +244,7 @@ impl Kernel {
         }
         ensure!(
             Self::is_ours(pins),
-            "the gates here are of another build of aftersync, or half made: `systemctl restart aftersync` puts its own there"
+            "the gates here are of another build of aftersync, or half made: `aftersync on` puts its own there"
         );
         Self::open(pins).map(Some)
     }
@@ -263,8 +269,8 @@ impl Kernel {
     }
 
     /// Takes everything out of the kernel that is pinned under `pins`, whichever build it is of and however much of it there
-    /// is: what says that it is whole first, then what stands at the taps, then their queues' cards, then the programs and
-    /// what they kept. Cut short, it is done again by the next one.
+    /// is: what says that it is whole first, then what waits is let go, then what stands at the taps goes, then their queues'
+    /// cards, then the programs and what they kept. Cut short, it is done again by the next one.
     pub fn off(pins: &Path) -> anyhow::Result<()> {
         if !pins.try_exists().with_context(|| pins.display().to_string())? {
             return Ok(());
@@ -275,6 +281,11 @@ impl Kernel {
                 std::fs::remove_dir(entry.path())?;
             }
         }
+        if let Ok(kernel) = Self::open(pins)
+            && let Err(error) = kernel.release()
+        {
+            eprintln!("what waited is dropped, and TCP sends it again after a while: {error:#}");
+        }
         let taps: BTreeSet<u32> = linked(pins, "leaving-").chain(linked(pins, "back-")).collect();
         for tap in linked(pins, "leaving-") {
             std::fs::remove_file(pins.join(format!("links/leaving-{tap}")))?;
@@ -283,6 +294,31 @@ impl Kernel {
             let _ = run("ip", &["link", "del", &format!("as{tap}")]);
         }
         std::fs::remove_dir_all(pins).with_context(|| format!("{} stays", pins.display()))
+    }
+
+    /// Lets go of all that waits, and returns once it is out. With their queues' cards those frames would be gone.
+    fn release(&self) -> anyhow::Result<()> {
+        ensure!(self.hosts.value_size() as usize == size_of::<RawHost>(), "the gates are of another build");
+        // What else is in there does not count any more.
+        let host = RawHost { open: 1, ..self.host()? };
+        self.hosts.update(&0u32.to_ne_bytes(), bytes(&host), MapFlags::ANY)?;
+        let (began, mut empty) = (Instant::now(), None::<Instant>);
+        while began.elapsed() < OUT {
+            let gates: Vec<RawGate> = self
+                .gates
+                .keys()
+                .filter_map(|key| value(&self.gates.lookup(&key, MapFlags::ANY).ok()??).ok())
+                .collect();
+            if gates.iter().any(|gate| gate.waiting > 0) {
+                empty = None;
+            } else if gates.iter().all(|gate| (gate.sent ^ gate.back) & NUMBER == 0)
+                || empty.get_or_insert_with(Instant::now).elapsed() > LOST
+            {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        bail!("not all of it was out after {OUT:?}")
     }
 
     fn open(pins: &Path) -> anyhow::Result<Self> {
@@ -388,7 +424,7 @@ impl Kernel {
     /// soon after its tap is there.
     pub fn stop(&self, tap: &str) -> anyhow::Result<()> {
         let at = index(tap)?;
-        self.stand(&self.leaving, at, &format!("leaving-{at}")).with_context(|| format!("stop what {tap} says"))
+        self.stand(&self.leaving, at, &format!("leaving-{at}")).with_context(|| format!("hold what {tap} sends"))
     }
 
     /// Puts a gate at a machine's tap. Until its scope is set, everything waits. When it cannot be made whole, the first step
@@ -498,7 +534,7 @@ impl Kernel {
         named?;
         ensure!(
             layers.len() <= LAYERS,
-            "{} layers under one machine are not whole in the pool, and at most {LAYERS} can be watched: nothing it says leaves",
+            "{} layers under one machine are not whole in the pool, and at most {LAYERS} can be watched: all it sends is held",
             layers.len()
         );
         Ok(())

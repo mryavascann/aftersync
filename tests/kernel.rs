@@ -1874,3 +1874,99 @@ fn a_layer_that_the_list_under_way_does_not_have_is_asked_for_at_once() {
     assert!(read.iter().all(Result::is_ok));
     assert!(took < Duration::from_millis(900), "{took:?}");
 }
+
+/// The program as an owner calls it, over what the tests pinned.
+fn aftersync(arguments: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_aftersync"))
+        .args(["--taps", "astest", "--pins", "/sys/fs/bpf/aftersync-test"])
+        .args(arguments)
+        .output()
+        .unwrap()
+}
+
+fn text(of: &[u8]) -> String {
+    String::from_utf8_lossy(of).into_owned()
+}
+
+/// It is the way out when the pool does not answer, and what waits then has waited long: TCP would send it again as late.
+#[test]
+#[ignore = "needs root"]
+fn off_releases_what_waits() {
+    let mut lab = Lab::new();
+    let (one, other) = (lab.gated(1, &["lyr_a"]), Machine::new(2));
+    // Nobody has told this one's gate what to wait for.
+    lab.kernel().gate(&other.name).unwrap();
+    lab.storage.write("lyr_a", 8192);
+    for word in 0..200 {
+        one.say(word);
+    }
+    other.say(7);
+    assert_eq!((one.heard(SOON), other.heard(SOON)), (vec![], vec![]));
+    drop(lab.kernel.take());
+    let home = lab.storage.0.parent().unwrap().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let off = aftersync(&["--home", &home.display().to_string(), "off"]);
+    assert!(off.status.success(), "{off:?}");
+    assert_eq!(one.heard(SOON), (0..200).collect::<Vec<_>>());
+    assert_eq!(other.heard(SOON), [7]);
+    one.say(1000);
+    assert_eq!(one.heard(SOON), [1000]);
+    // It stays off when systemd starts virtax's worker, and us with it, until it is asked for again.
+    assert!(home.join("off").exists());
+    assert!(text(&off.stdout).contains("aftersync on"), "it says how to come back: {off:?}");
+    let _ = aftersync(&["--home", &home.display().to_string(), "on"]);
+    assert!(!home.join("off").exists());
+}
+
+#[test]
+#[ignore = "needs root"]
+fn status_names_a_machine_without_a_gate() {
+    let lab = Lab::new();
+    let (_one, other) = (lab.gated(1, &["lyr_a"]), Machine::new(2));
+    let status = text(&aftersync(&["status"]).stdout);
+    let line = status.lines().find(|line| line.starts_with(&other.name));
+    assert!(line.is_some_and(|line| line.contains("no gate")), "{status}");
+}
+
+/// The note says that all is on this server's disk. Believed after a power cut, it would have a short copy opened.
+#[test]
+#[ignore = "needs root"]
+fn close_notes_nothing_while_the_storage_server_is_at_work() {
+    let lab = Lab::new();
+    let home = lab.storage.0.parent().unwrap().join("home");
+    let close = || {
+        let layers = lab.storage.0.display().to_string();
+        aftersync(&["--home", &home.display().to_string(), "--layers", &layers, "close"])
+    };
+    let unit =
+        |arguments: &[&str]| assert!(Command::new(arguments[0]).args(&arguments[1..]).status().unwrap().success());
+    unit(&["systemd-run", "--quiet", "--unit", "virtax-storage.service", "sleep", "60"]);
+    let closed = close();
+    unit(&["systemctl", "stop", "virtax-storage.service"]);
+    assert!(!closed.status.success() && !home.join("closed").exists(), "{closed:?}");
+    let closed = close();
+    assert!(closed.status.success() && home.join("closed").exists(), "{closed:?}");
+}
+
+#[test]
+#[ignore = "needs root"]
+fn without_root_it_says_so_and_judges_nothing() {
+    let user = std::env::var("SUDO_USER").unwrap();
+    for command in ["check", "status"] {
+        let asked =
+            Command::new("sudo").args(["-u", &user, env!("CARGO_BIN_EXE_aftersync"), command]).output().unwrap();
+        let said = text(&asked.stderr);
+        assert!(!asked.status.success() && said.contains("root") && !said.contains("does not fit"), "{asked:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs root"]
+fn the_installer_does_only_what_it_was_asked() {
+    let install = |word: &str| Command::new("bash").args(["install.sh", word]).output().unwrap();
+    let help = install("--help");
+    assert!(help.status.success() && text(&help.stdout).contains("install.sh remove"), "{help:?}");
+    let unknown = install("uninstall");
+    assert_eq!(unknown.status.code(), Some(2), "{unknown:?}");
+    assert!(text(&unknown.stderr).contains("install.sh remove"), "{unknown:?}");
+}
