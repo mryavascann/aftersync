@@ -74,7 +74,7 @@ mod linux {
                 let home = Home::new(&flags.home)?;
                 // What is there is taken away before anything new stands, and nothing new may ever.
                 if Kernel::going_on(&flags.pins, &flags.layers)?.is_none() {
-                    home.loosen()?;
+                    loosen(&home);
                 }
                 keep::run(Keeper::new(Kernel::up(&flags.pins, &flags.layers)?, places, home)?)
             }
@@ -87,7 +87,7 @@ mod linux {
                     println!("off: what machines say leaves at once");
                     return Ok(());
                 };
-                status(&kernel)?;
+                status(&kernel, &flags.taps)?;
                 if flags.home.exists() && Home::new(&flags.home)?.is_loose() {
                     println!(
                         "not all that machines said before their gates stood is in the pool yet: until it is, a power cut leaves \
@@ -107,7 +107,7 @@ mod linux {
                 // It would put them back.
                 let _ = std::process::Command::new("systemctl").args(["stop", "aftersync.service"]).output();
                 if flags.home.exists() {
-                    Home::new(&flags.home)?.loosen()?;
+                    loosen(&Home::new(&flags.home)?);
                 }
                 Kernel::off(&flags.pins)
             }
@@ -128,11 +128,20 @@ mod linux {
                 }
                 Ok(())
             }
-            Command::Close => Home::new(&flags.home)?.close(&flags.layers),
+            Command::Close => Home::new(&flags.home)?.close(&flags.layers, &mend::boot()?),
         }
     }
 
-    fn status(kernel: &Kernel) -> anyhow::Result<()> {
+    /// What cannot be noted does not keep the gates from being made, nor from being taken away.
+    fn loosen(home: &Home) {
+        if let Err(error) = home.loosen() {
+            eprintln!(
+                "that machines speak without a gate is not noted, and a power cut is mended as if they had not: {error:#}"
+            );
+        }
+    }
+
+    fn status(kernel: &Kernel, taps: &str) -> anyhow::Result<()> {
         println!(
             "{:<16}{:>8}{:>10}{:>10}{:>10}{:>10}{:>9}  WAITS FOR",
             "TAP", "WAITING", "OLDEST", "WAITED", "MEAN", "LONGEST", "DROPPED"
@@ -145,7 +154,7 @@ mod linux {
                     "this virtax writes in a way this build does not see: nothing leaves".to_owned()
                 }
                 Some(names) if names.iter().any(|name| name == UNNOTED) => {
-                    "a layer could not be noted as open, the log says why: nothing leaves".to_owned()
+                    "a layer is not noted as open yet, and the log says why if it cannot be: nothing leaves".to_owned()
                 }
                 Some(names) => {
                     let on_its_way: Vec<String> = layers
@@ -172,6 +181,11 @@ mod linux {
                 format!("{:.1?}", gate.longest),
                 gate.dropped
             );
+        }
+        for (tap, at) in keep::taps(taps)? {
+            if kernel.is_stopped(at) && !kernel.is_gated(at) {
+                println!("{tap:<16}its gate could not be made whole, the log says why: nothing leaves");
+            }
         }
         let look = kernel.look()?;
         if look.strangers > 0 {

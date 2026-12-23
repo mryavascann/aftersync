@@ -111,17 +111,17 @@ pub fn begins(record: &[u8]) -> Option<u64> {
 }
 
 /// The record to leave of a layer whose files are taken away, when nothing is known to be in the pool of it: this server's own
-/// part begins behind the first file. Then virtax reads what the pool has, be it nothing, some of it or all, and does not look
-/// here for what is gone. None when the record says something else already, or when there was more than one file: then the pool
-/// would lack two in a row, and virtax takes that for the end of a log.
-pub fn without_files(record: &[u8], last: Option<u64>) -> Option<Vec<u8>> {
+/// part begins behind the first so many `files`. Then virtax reads what the pool has, be it nothing, some of it or all, and
+/// does not look here for what is gone. None when the record says so already.
+pub fn without_files(record: &[u8], files: u64) -> Option<Vec<u8>> {
     let (body, sum) = record.split_at_checked(record.len().checked_sub(4)?)?;
-    let segment: [u8; 8] = body.get(8..16)?.try_into().ok()?;
-    if begins(record) != Some(0) || last.unwrap_or(0) > 0 || crc32c(body).to_le_bytes() != sum {
+    let segment = u64::from_le_bytes(body.get(8..16)?.try_into().ok()?);
+    let own = files.checked_mul(segment)?;
+    if begins(record)? >= own || crc32c(body).to_le_bytes() != sum {
         return None;
     }
     let mut body = body.to_vec();
-    body[24..32].copy_from_slice(&segment);
+    body[24..32].copy_from_slice(&own.to_le_bytes());
     let sum = crc32c(&body);
     Some([body, sum.to_le_bytes().to_vec()].concat())
 }
@@ -130,6 +130,17 @@ pub fn without_files(record: &[u8], last: Option<u64>) -> Option<Vec<u8>> {
 fn crc32c(bytes: &[u8]) -> u32 {
     let step = |sum: u32, _| (sum >> 1) ^ (0x82f6_3b78 & (sum & 1).wrapping_neg());
     !bytes.iter().fold(!0, |sum, byte| (0..8).fold(sum ^ u32::from(*byte), step))
+}
+
+/// The names of the directories of the layers that are here.
+pub fn layers(layers: &Path) -> anyhow::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for layer in std::fs::read_dir(layers).with_context(|| layers.display().to_string())? {
+        // The storage server's own corners are named as no layer is.
+        names.extend(layer?.file_name().into_string().ok().filter(|name| !name.starts_with('%')));
+    }
+    names.sort();
+    Ok(names)
 }
 
 /// The number of the last file of a log that is here.
@@ -212,14 +223,15 @@ pub(crate) mod tests {
     #[test]
     fn a_record_without_its_files_says_that_what_was_in_them_is_not_here() {
         assert_eq!(crc32c(b"123456789"), 0xe306_9283, "as the sum's own standard has it");
-        assert_eq!(without_files(&record(0), Some(0)), Some(record(SEGMENT)));
-        assert_eq!(without_files(&record(0), None), Some(record(SEGMENT)));
-        assert_eq!(without_files(&record(0), Some(1)), None, "virtax would not find what is written to it later");
-        assert_eq!(without_files(&record(SEGMENT), Some(1)), None, "it was left by us before");
+        assert_eq!(without_files(&record(0), 1), Some(record(SEGMENT)));
+        assert_eq!(without_files(&record(0), 0), None);
+        assert_eq!(without_files(&record(SEGMENT), 1), None, "it was left by us before");
+        assert_eq!(without_files(&record(SEGMENT), 3), Some(record(3 * SEGMENT)));
+        assert_eq!(without_files(&record(u64::MAX), 3), None, "all of it is in the pool");
         let mut torn = record(0);
         torn[33] = b'x';
-        assert_eq!(without_files(&torn, None), None, "no sum of ours makes it whole");
-        assert_eq!(without_files(b"VXL", None), None);
+        assert_eq!(without_files(&torn, 1), None, "no sum of ours makes it whole");
+        assert_eq!(without_files(b"VXL", 1), None);
     }
 
     #[test]
