@@ -35,6 +35,7 @@ else
   (cd "$work" && grep " aftersync-linux-$(uname -m).tar.gz\$" sums | sed 's/aftersync-linux-[^ ]*/aftersync.tar.gz/' | sha256sum -c --quiet - && tar xzf aftersync.tar.gz)
   from=$work/aftersync here=$work
 fi
+"$from" check || stop "nothing was changed on this server"
 install -m 755 "$from" "$BIN.new" && mv "$BIN.new" "$BIN"
 install -m 644 "$here/install/aftersync.service" "$here/install/aftersync-mend.service" "$UNITS/"
 systemctl daemon-reload

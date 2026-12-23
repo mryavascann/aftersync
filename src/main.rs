@@ -12,9 +12,11 @@ fn main() {
 mod linux {
     use std::path::PathBuf;
 
+    use aftersync::check;
     use aftersync::keep::{self, Keeper, Places};
     use aftersync::kernel::Kernel;
     use aftersync::mend::{self, Home, Mended};
+    use anyhow::Context;
     use clap::{Parser, Subcommand};
 
     /// Nothing leaves a virtax machine until what it wrote before is in the pool
@@ -49,6 +51,8 @@ mod linux {
         Run,
         /// Show what waits, and what it waits for
         Status,
+        /// Whether the virtax that is here writes what aftersync reads in the way it reads it: ask after virtax was changed
+        Check,
         /// Take every gate away; what machines say leaves at once again
         Off,
         /// Before the storage server starts: if the server died, have what was open read from the pool
@@ -60,16 +64,20 @@ mod linux {
     pub fn main() -> anyhow::Result<()> {
         let flags = Flags::parse();
         let kernel = || Kernel::up(&flags.pins, &flags.layers);
+        let places = Places {
+            layers: flags.layers.clone(),
+            held: flags.held.clone(),
+            taps: flags.taps.clone(),
+            listing: flags.listing.split_whitespace().map(str::to_owned).collect(),
+        };
         match flags.command {
             Command::Run => {
-                std::fs::create_dir_all(&flags.layers)?;
-                let places = Places {
-                    layers: flags.layers.clone(),
-                    held: flags.held,
-                    taps: flags.taps,
-                    listing: flags.listing.split_whitespace().map(str::to_owned).collect(),
-                };
+                std::fs::create_dir_all(&places.layers)?;
                 keep::run(Keeper::new(kernel()?, places, Home::new(&flags.home)?)?)
+            }
+            Command::Check => {
+                println!("it fits: {}", check::check(&places).context("this virtax does not fit")?);
+                Ok(())
             }
             Command::Status => {
                 if !Kernel::is_up(&flags.pins) {

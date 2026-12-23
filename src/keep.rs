@@ -19,6 +19,9 @@ const LISTING_LASTS: Duration = Duration::from_secs(30);
 /// How long the control node may take to list them.
 const LISTING_TAKES: Duration = Duration::from_secs(10);
 
+/// How long a machine's words wait before somebody is told that they do.
+const LONG: Duration = Duration::from_secs(10);
+
 /// How long until everything is looked at again: when all is told and nothing waits, when something waits for a record that
 /// another program is about to write, and when a push waits for the one before it.
 pub const IDLE: Duration = Duration::from_secs(1);
@@ -38,6 +41,48 @@ pub struct Places {
     pub listing: Vec<String>,
 }
 
+impl Places {
+    pub fn machines(&self) -> anyhow::Result<Machines> {
+        match std::fs::read(&self.held) {
+            Ok(held) => virtax::machines(&held),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Machines::new()),
+            Err(error) => Err(error).with_context(|| self.held.display().to_string()),
+        }
+    }
+
+    /// Every disk's layers, as the control node has them. `meanwhile` is called over and over until it has answered.
+    pub fn listing(&self, meanwhile: impl Fn()) -> anyhow::Result<Disks> {
+        fn read(from: Option<impl std::io::Read + Send + 'static>) -> JoinHandle<std::io::Result<String>> {
+            std::thread::spawn(move || from.map(std::io::read_to_string).unwrap_or_else(|| Ok(String::new())))
+        }
+        let (program, arguments) = self.listing.split_first().context("no command to list the layers with")?;
+        let mut listing = Command::new(program)
+            .args(arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| program.clone())?;
+        let (said, wrong) = (read(listing.stdout.take()), read(listing.stderr.take()));
+        let began = Instant::now();
+        while !said.is_finished() || !wrong.is_finished() {
+            // Whoever waits for this holds machines up: it is ended when the control node does not answer.
+            if began.elapsed() > LISTING_TAKES {
+                listing.kill()?;
+            }
+            meanwhile();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let status = listing.wait()?;
+        let text = |read: JoinHandle<std::io::Result<String>>| {
+            read.join().unwrap_or_else(|_| Err(std::io::Error::other("what it said was not read")))
+        };
+        let (said, wrong) = (text(said), text(wrong));
+        ensure!(status.success(), "{program} {}: {status} {}", arguments.join(" "), wrong.unwrap_or_default().trim());
+        virtax::disks(&said?)
+    }
+}
+
 pub struct Keeper {
     kernel: Kernel,
     places: Places,
@@ -48,6 +93,8 @@ pub struct Keeper {
     order: Order,
     /// Layers no disk was known to have when we last looked.
     strange: BTreeSet<String>,
+    /// Taps whose machine's words were said to wait for long.
+    stuck: BTreeSet<String>,
     syncing: Option<(String, JoinHandle<anyhow::Result<()>>)>,
 }
 
@@ -102,6 +149,7 @@ impl Keeper {
             state,
             order,
             strange: BTreeSet::new(),
+            stuck: BTreeSet::new(),
             syncing: None,
         })
     }
@@ -121,7 +169,7 @@ impl Keeper {
         for gone in self.kernel.gated().into_iter().filter(|index| !taps.values().any(|tap| tap == index)) {
             self.kernel.ungate(gone)?;
         }
-        let machines = self.machines()?;
+        let machines = self.places.machines()?;
         let strange = self.kernel.layers()?.iter().any(|layer| !layer.known);
         let unnamed =
             machines.values().flat_map(|machine| &machine.volumes).any(|volume| !self.disks.contains_key(volume));
@@ -144,6 +192,7 @@ impl Keeper {
         open |= self.meet()?;
         self.order.meet(self.recorded().into_iter().chain(new).collect())?;
         let waiting = self.keep_order(&asking, fresh)?;
+        self.tell_of_long_waits()?;
         self.settle()?;
         Ok(if waiting {
             NOW
@@ -152,6 +201,33 @@ impl Keeper {
         } else {
             IDLE
         })
+    }
+
+    /// Says once of a machine that what it says has waited for long, and what for; and once that it does no more.
+    fn tell_of_long_waits(&mut self) -> anyhow::Result<()> {
+        for gate in self.kernel.gates()? {
+            if gate.waiting > 0 && gate.oldest > LONG {
+                if self.stuck.insert(gate.tap.clone()) {
+                    let left: u64 = self
+                        .kernel
+                        .layers()?
+                        .iter()
+                        .filter(|layer| gate.layers.as_ref().is_some_and(|names| names.contains(&layer.name)))
+                        .map(|layer| layer.written.saturating_sub(layer.durable))
+                        .sum();
+                    eprintln!(
+                        "{}: what it says has waited {:.0?}, for {} KiB that the storage server has not brought to the pool; \
+                         `aftersync off` lets it go",
+                        gate.tap,
+                        gate.oldest,
+                        left.div_ceil(1024)
+                    );
+                }
+            } else if gate.waiting == 0 && self.stuck.remove(&gate.tap) {
+                eprintln!("{}: nothing of what it says waits any more", gate.tap);
+            }
+        }
+        Ok(())
     }
 
     /// The names of all layers any disk has.
@@ -340,56 +416,19 @@ impl Keeper {
         Ok(taps)
     }
 
-    fn machines(&self) -> anyhow::Result<Machines> {
-        match std::fs::read(&self.places.held) {
-            Ok(held) => virtax::machines(&held),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Machines::new()),
-            Err(error) => Err(error).with_context(|| self.places.held.display().to_string()),
-        }
-    }
-
     fn list(&mut self) -> anyhow::Result<()> {
-        self.disks = self.listing()?;
-        self.listed = Some(Instant::now());
-        for layer in self.disks.values().flatten().filter(|layer| !layer.whole) {
-            self.order.watch(&files::spelled(&layer.name))?;
-        }
-        Ok(())
-    }
-
-    fn listing(&self) -> anyhow::Result<Disks> {
-        fn read(from: Option<impl std::io::Read + Send + 'static>) -> JoinHandle<std::io::Result<String>> {
-            std::thread::spawn(move || from.map(std::io::read_to_string).unwrap_or_else(|| Ok(String::new())))
-        }
-        let (program, arguments) = self.places.listing.split_first().context("no command to list the layers with")?;
-        let mut listing = Command::new(program)
-            .args(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .with_context(|| program.clone())?;
-        let (said, wrong) = (read(listing.stdout.take()), read(listing.stderr.take()));
-        let began = Instant::now();
-        while !said.is_finished() || !wrong.is_finished() {
-            // Whoever waits for this holds machines up: it is ended when the control node does not answer.
-            if began.elapsed() > LISTING_TAKES {
-                listing.kill()?;
-            }
+        self.disks = self.places.listing(|| {
             // A machine that comes now may speak at once. What goes wrong here is tried again, and told, in the next pass.
             // Before the first listing no gate would know what to wait for, and machines that run already go on.
             if self.listed.is_some() {
                 let _ = self.gate_all();
             }
-            std::thread::sleep(Duration::from_millis(1));
+        })?;
+        self.listed = Some(Instant::now());
+        for layer in self.disks.values().flatten().filter(|layer| !layer.whole) {
+            self.order.watch(&files::spelled(&layer.name))?;
         }
-        let status = listing.wait()?;
-        let text = |read: JoinHandle<std::io::Result<String>>| {
-            read.join().unwrap_or_else(|_| Err(std::io::Error::other("what it said was not read")))
-        };
-        let (said, wrong) = (text(said), text(wrong));
-        ensure!(status.success(), "{program} {}: {status} {}", arguments.join(" "), wrong.unwrap_or_default().trim());
-        virtax::disks(&said?)
+        Ok(())
     }
 }
 

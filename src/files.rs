@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
+/// The size of each file of a log.
+pub const SEGMENT: u64 = 64 << 20;
+
 /// How the storage server spells a layer's name as a directory's.
 pub fn spelled(layer: &str) -> String {
     layer
@@ -85,10 +88,13 @@ fn pushed(directory: &Path) -> anyhow::Result<u64> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(error).with_context(|| directory.display().to_string()),
     };
-    Ok(match mark.get(16..24) {
-        Some(through) if mark.starts_with(b"VXPU") => through.try_into().map(u64::from_le_bytes)?,
-        _ => 0,
-    })
+    Ok(through(&mark).unwrap_or(0))
+}
+
+/// How much of the log the pool has, by what the storage server's own mark says; None when it is not a mark we know.
+pub fn through(mark: &[u8]) -> Option<u64> {
+    let through = mark.get(16..24)?.try_into().ok()?;
+    mark.starts_with(b"VXPU\x01\0\0\0").then(|| u64::from_le_bytes(through))
 }
 
 #[cfg(test)]

@@ -85,7 +85,7 @@ def storage_said(what, last=5):
 
 def pool_said():
     """What the storage server said of a pool with too little room in it. Nothing, when there was room all along."""
-    return host("journalctl -u virtax-storage --no-pager -o cat | grep -iE 'segments free' | tail -2 | cut -c1-400")
+    return host("journalctl -u virtax-storage --no-pager -o cat | grep -E 'waits for room in the pool|segments free' | tail -2 | cut -c1-400")
 
 
 def standing():

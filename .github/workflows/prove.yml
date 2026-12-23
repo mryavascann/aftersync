@@ -9,8 +9,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: apps-near, far: "", pool: 32GiB, run: "apps.py out/apps-near.json" }
-          - { name: apps-far, far: 5, pool: 20GiB, run: "apps.py out/apps-far.json" }
+          - { name: change, far: 5, pool: 20GiB, old: 0.1.17, run: "change.py out/change.json 0.1.18" }
+          - { name: install, far: "", pool: 32GiB, run: "install.py out/install.json" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:
@@ -23,7 +23,7 @@ jobs:
       - name: node
         run: |
           [ -z "${{ matrix.far }}" ] || { sudo bash prove/far.sh make; export POOL_FILE=/var/lib/virtax-pool/pool.img; }
-          POOL=${{ matrix.pool }} WAN=1 bash prove/node.sh
+          export VIRTAX_VERSION=${{ matrix.old }}; POOL=${{ matrix.pool }} WAN=1 bash prove/node.sh
       - if: contains(matrix.run, '/tmp/waits')
         run: gh run download 51169918727 -n worker-flush-waits -D /tmp/waits && ls -la /tmp/waits
         env: { GH_TOKEN: "${{ github.token }}" }
