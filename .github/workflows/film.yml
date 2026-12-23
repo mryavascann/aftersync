@@ -1,5 +1,5 @@
 name: film
-on: { push: { branches: [main], paths: ["film/record.sh"] } }
+on: { push: { tags: ["film-*"] } }
 permissions: { contents: read }
 jobs:
   film:
