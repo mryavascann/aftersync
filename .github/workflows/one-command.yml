@@ -1,14 +1,16 @@
 # What the README tells a reader to type, on a server that has nothing on it.
 name: one-command
-on: { push: { branches: [main], paths: [prove.sh, .github/workflows/one-command.yml] }, workflow_dispatch: {} }
+on: { push: { tags: ["one-command-*"] }, workflow_dispatch: {} }
 permissions: { contents: read }
 jobs:
   prove:
+    strategy: { fail-fast: false, matrix: { how: [short, ""] } }
+    name: ${{ matrix.how || 'whole' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - run: ./prove.sh short
+      - run: time ./prove.sh ${{ matrix.how }}
       - if: always()
         uses: actions/upload-artifact@v7
-        with: { name: out, path: out, if-no-files-found: ignore }
+        with: { name: "${{ matrix.how || 'whole' }}", path: out, if-no-files-found: ignore }

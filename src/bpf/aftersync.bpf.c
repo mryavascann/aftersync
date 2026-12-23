@@ -27,8 +27,10 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
 #define MARKS 32			/* must be a power of two */
 #define SEGMENT (64ULL << 20)
 #define BLOCK 4096
-#define SENT_ASIDE 0x61667473		/* the mark of a frame on its way through the queue */
-#define GIVEN_BACK 0x61667474		/* and of one that has been through it */
+/* The mark of a frame on its way through the queue, and of one that has been through it; below it, its number. */
+#define SENT_ASIDE 0x60000000
+#define GIVEN_BACK 0x70000000
+#define NUMBER 0x0fffffff
 #define TCX_NEXT (-1)
 #define TCX_DROP 2
 #define QUEUED 0
@@ -71,7 +73,10 @@ struct gate {
 	struct bpf_spin_lock lock;
 	__u32 tap;			/* its index */
 	struct bpf_list_head queue __contains(frame, node);
-	__s64 held;			/* sent to the queue and not yet back at the tap */
+	/* Frames sent to the queue, and those of them that are back at the tap or will never be: the kernel throws some away on
+	 * their way when it is given too many at once. They are numbered, so that the next one that is back tells of those. */
+	__u32 sent, back;
+	__u64 waiting;
 	__u64 waited, dropped;
 	__u64 sum_ns, longest_ns;
 	__u64 since;			/* when the frame at the head came; 0: none waits */
@@ -381,21 +386,22 @@ static __always_inline bool settled(__u32 side, __u64 epoch)
 SEC("tcx/ingress")
 int leaving(struct __sk_buff *skb)
 {
-	__u32 tap = skb->ifindex, *side = bpf_map_lookup_elem(&sides, &tap);
+	__u32 tap = skb->ifindex, *side = bpf_map_lookup_elem(&sides, &tap), next;
 	struct gate *g = side ? bpf_map_lookup_elem(&gates, side) : NULL;
 
 	if (!g)
 		return TCX_DROP;
-	if (skb->mark == GIVEN_BACK) {
-		__sync_fetch_and_sub(&g->held, 1);
+	if ((skb->mark & ~NUMBER) == GIVEN_BACK) {
+		next = (skb->mark + 1) & NUMBER;
+		if (((next - READ_ONCE(g->back)) & NUMBER) <= NUMBER / 2)
+			WRITE_ONCE(g->back, next);
 		skb->mark = 0;
 		return TCX_NEXT;
 	}
 	/* One that need not wait still goes behind those that do. */
-	if (READ_ONCE(g->held) <= 0 && settled(*side, ~0ULL))
+	if (!((READ_ONCE(g->sent) - READ_ONCE(g->back)) & NUMBER) && settled(*side, ~0ULL))
 		return TCX_NEXT;
-	__sync_fetch_and_add(&g->held, 1);
-	skb->mark = SENT_ASIDE;
+	skb->mark = SENT_ASIDE | (__sync_fetch_and_add(&g->sent, 1) & NUMBER);
 	return bpf_redirect(*side, 0);
 }
 
@@ -405,9 +411,9 @@ int back(struct __sk_buff *skb)
 	__u32 end = skb->ifindex, *side = bpf_map_lookup_elem(&sides, &end);
 	struct gate *g = side ? bpf_map_lookup_elem(&gates, side) : NULL;
 
-	if (!g || skb->mark != SENT_ASIDE)
+	if (!g || (skb->mark & ~NUMBER) != SENT_ASIDE)
 		return TCX_DROP;
-	skb->mark = GIVEN_BACK;
+	skb->mark = GIVEN_BACK | (skb->mark & NUMBER);
 	return bpf_redirect(g->tap, BPF_F_INGRESS);
 }
 
@@ -425,7 +431,7 @@ int BPF_PROG(enqueue, struct sk_buff *skb, struct Qdisc *sch, struct bpf_sk_buff
 	struct frame *f;
 
 	/* Only what `leaving` sent here is the machine's. */
-	if (!g || !h || skb->mark != SENT_ASIDE)
+	if (!g || !h || (skb->mark & ~NUMBER) != SENT_ASIDE)
 		goto drop;
 	if (sch->q.qlen >= sch->limit)
 		goto count;
@@ -441,12 +447,12 @@ int BPF_PROG(enqueue, struct sk_buff *skb, struct Qdisc *sch, struct bpf_sk_buff
 	bpf_spin_lock(&g->lock);
 	bpf_list_push_back_impl(&g->queue, &f->node, NULL, 0);
 	bpf_spin_unlock(&g->lock);
+	g->waiting++;
 	sch->q.qlen++;
 	sch->qstats.backlog += size;
 	return QUEUED;
 count:
 	__sync_fetch_and_add(&g->dropped, 1);
-	__sync_fetch_and_sub(&g->held, 1);
 drop:
 	bpf_qdisc_skb_drop(skb, to_free);
 	return DROPPED;
@@ -492,6 +498,7 @@ struct sk_buff *BPF_PROG(dequeue, struct Qdisc *sch)
 	bpf_obj_drop_impl(f, NULL);
 	if (!skb)
 		return NULL;
+	g->waiting--;
 	g->waited++;
 	g->sum_ns += now - since;
 	if (now - since > g->longest_ns)
@@ -533,8 +540,8 @@ void BPF_PROG(reset, struct Qdisc *sch)
 		if (skb)
 			bpf_kfree_skb(skb);
 		bpf_obj_drop_impl(f, NULL);
-		__sync_fetch_and_sub(&g->held, 1);
 	}
+	g->waiting = 0;
 	sch->q.qlen = 0;
 	sch->qstats.backlog = 0;
 	WRITE_ONCE(g->since, 0);

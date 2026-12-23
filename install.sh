@@ -30,7 +30,7 @@ if [ -n "${AFTERSYNC_BINARY:-}" ]; then from=$AFTERSYNC_BINARY
 elif [ -x "$here/target/release/aftersync" ]; then from=$here/target/release/aftersync
 else
   work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-  base=https://github.com/$REPO/releases/latest/download
+  base=${AFTERSYNC_FROM:-https://github.com/$REPO/releases/latest/download}
   curl -fsSL --retry 3 -o "$work/aftersync.tar.gz" "$base/aftersync-linux-$(uname -m).tar.gz"
   curl -fsSL --retry 3 -o "$work/sums" "$base/SHA256SUMS"
   (cd "$work" && grep " aftersync-linux-$(uname -m).tar.gz\$" sums | sed 's/aftersync-linux-[^ ]*/aftersync.tar.gz/' | sha256sum -c --quiet - && tar xzf aftersync.tar.gz)
@@ -43,6 +43,11 @@ systemctl daemon-reload
 systemctl enable --quiet aftersync-mend.service aftersync.service
 systemctl start aftersync-mend.service
 systemctl restart aftersync.service
-for _ in $(seq 100); do "$BIN" status | grep -q "not told yet" || break; sleep .1; done
-"$BIN" status
+# Until every machine that runs has its gate, the gate knows what is under it, and what was said before is in the pool.
+for _ in $(seq 100); do
+  now=$("$BIN" status) taps=$(ls /sys/class/net | grep -c '^virtax-x' || true)
+  [ "$(grep -c '^virtax-x' <<<"$now" || true)" -lt "$taps" ] || grep -qE 'not told yet|no disk is known|still on its way' <<<"$now" || break
+  sleep .1
+done
+printf '%s\n' "$now"
 say "aftersync is on: nothing leaves a machine until what it wrote before is in the pool"

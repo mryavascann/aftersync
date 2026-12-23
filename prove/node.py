@@ -7,6 +7,8 @@ from vx import ABOUT, RES, rec
 KEEP, HOME = "/var/lib/virtax", "/var/lib/aftersync"
 OURS = os.environ.get("AFTERSYNC", "target/release/aftersync")
 PLAIN, WITH = "plain virtax", "with aftersync"
+# Takes our side out of the kernel as a power cut does: it notes nothing, for there would have been no time to.
+FORGET = "--home /run/no-such-home off"
 
 
 def host(command, timeout=120):
@@ -36,8 +38,9 @@ class Ours:
 
     def start(self):
         self.p = subprocess.Popen([OURS, "run"], stdout=self.log, stderr=self.log)
-        for _ in range(200):
-            if (found := self.gates()) and "not told yet" not in found: return
+        for _ in range(400):
+            # And until all is in the pool that was said while there was no gate.
+            if (found := self.gates()) and "not told yet" not in found and not os.path.exists(f"{HOME}/loose"): return
             time.sleep(.05)
         raise RuntimeError("no gate: " + self.gates() + host("tail -n 20 /tmp/aftersync.log"))
 
@@ -50,7 +53,7 @@ class Ours:
 
     def reboot(self):
         """All the server's memory held is gone, and it comes up as a server that booted again."""
-        self.kill(); host(f"{OURS} off")
+        self.kill(); must(f"{OURS} {FORGET}")
 
     def mend(self):
         other_boot()

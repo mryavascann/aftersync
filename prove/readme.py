@@ -31,6 +31,7 @@ def each(pattern):
 def lost(told, gone):
     """`told` rows in all, and how many of them were gone: in how many deaths, and at worst."""
     if not told: return ""
+    if len(gone) == 1: return f"{told[0]:,}, then **{gone[0]:,}** (one death)"
     if not sum(gone): return f"{sum(told):,}, then **0** ({len(gone)} deaths)"
     return f"{sum(told):,}, then **{sum(gone):,}** (in {sum(g > 0 for g in gone)} of {len(gone)} deaths, {max(gone):,} at worst)"
 
@@ -38,10 +39,14 @@ def lost(told, gone):
 def cuts():
     how = dict(gone="with its machines' disks; only the pool is left", power="the power goes", copy="the power goes, just after a copy of the machine was taken", quiet="the power goes, after a second in which the pool had all",
                alone="with its machines' disks, and aftersync's own program was dead before it")
+    how |= {"a database on two disks": "with its machines' disks; the database was on two of them", "the pool silent for 8 s, then the server gone": "with its machines' disks, when its pool had not answered for 8 s"}
     cell, broken = {}, {}
     for pool, (kind, side, what), value in each(r"(\w+), (plain virtax|with aftersync): (told|told and gone|the table and its index are whole)"):
         if kind not in how: continue
         cell.setdefault((pool, kind), {}).setdefault((side, what), []).extend(value)
+    for pool, (name, side), v in each(r"(a database on two disks|the pool silent for 8 s, then the server gone), (plain virtax|with aftersync)"):
+        c = cell.setdefault((pool, name), {})
+        for what, key in (("told", "told"), ("told and gone", "gone"), ("the table and its index are whole", "sound")): c.setdefault((side, what), []).extend(v[key])
     rows = []
     for (pool, kind), c in sorted(cell.items(), key=lambda x: (x[0][0], list(how).index(x[0][1]))):
         plain, ours = [lost(c.get((side, "told"), []), c.get((side, "told and gone"), [])) for side in (PLAIN, WITH)]
@@ -66,8 +71,9 @@ def programs():
 
 def cost():
     says, cell = dict(nextcloud="A small upload to Nextcloud", gitea="A new issue in Gitea"), {}
-    for pool, (app, side), v in each(r"(nextcloud|gitea), (plain virtax|with aftersync|every flush waits), ms, \d"): cell.setdefault((app, pool), {}).setdefault(side, []).append(f"{v['median']:.0f} ({v['p90']:.0f})")
-    return table(*[(says[app], pool, *[" / ".join(c.get(side, [])) for side in (PLAIN, WITH, "every flush waits")]) for (app, pool), c in sorted(cell.items(), key=lambda x: (x[0][1], x[0][0]))])
+    for pool, (app, side), v in each(r"(nextcloud|gitea), (plain virtax|with aftersync|every flush waits), ms, \d"):
+        c = cell.setdefault((app, pool), {}); c.setdefault(side, []).append(f"{v['median']:.0f} ({v['p90']:.0f})"); c.setdefault("flushes", []).append(v["flushes_each"])
+    return table(*[(f"{says[app]}: {sorted(c['flushes'])[len(c['flushes']) // 2]:.0f} flushes", pool, *[" / ".join(c.get(side, [])) for side in (PLAIN, WITH, "every flush waits")]) for (app, pool), c in sorted(cell.items(), key=lambda x: (x[0][1], x[0][0]))])
 
 
 def rates():

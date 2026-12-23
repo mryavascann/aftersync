@@ -1,6 +1,7 @@
 //! The kernel side, held by pins: loaded once, it stays when the program that loaded it is gone, and the next one goes on
 //! with what it finds.
 use std::ffi::CString;
+use std::fs::File;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -17,6 +18,9 @@ const LAYERS: usize = 64;
 /// What `know` says of a layer that is being made.
 const AGAIN: u32 = 2;
 const QUEUE: &str = "aftersync";
+
+/// A layer that never is, in the scope of a machine that nothing may leave: what it writes is not seen.
+pub const UNSEEN: &str = "%unseen";
 /// The most a card of the pair can carry: what fits a tap fits the queue.
 const MTU: &str = "65535";
 
@@ -40,7 +44,9 @@ struct RawGate {
     lock: u32,
     tap: u32,
     queue: [u64; 2],
-    held: i64,
+    sent: u32,
+    back: u32,
+    waiting: u64,
     waited: u64,
     dropped: u64,
     sum_ns: u64,
@@ -88,7 +94,7 @@ pub struct LayerLook {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GateLook {
     pub tap: String,
-    pub waiting: i64,
+    pub waiting: u64,
     /// How long the frame at the head has waited so far.
     pub oldest: Duration,
     pub waited: u64,
@@ -185,41 +191,82 @@ fn build() -> String {
     format!("build-{sum:016x}")
 }
 
-/// Takes away what is pinned there, whichever build it is of: what stands at the taps first, then their queues' cards.
-fn clear(pins: &Path) -> anyhow::Result<()> {
-    let mut taps = Vec::new();
-    for link in std::fs::read_dir(pins.join("links"))? {
-        let link = link?;
-        if let Some(tap) = link.file_name().to_str().and_then(|name| name.strip_prefix("leaving-")) {
-            taps.push(tap.to_owned());
-            std::fs::remove_file(link.path())?;
-        }
-    }
-    for tap in taps {
-        let _ = run("ip", &["link", "del", &format!("as{tap}")]);
-    }
-    std::fs::remove_dir_all(pins).with_context(|| format!("{} stays", pins.display()))
+/// A directory by what the kernel side sees of it: its number, and its file system's. `stat` gives another number for the file
+/// system on btrfs, that of the subvolume.
+fn place(directory: &Path) -> anyhow::Result<(u64, u32)> {
+    let at = File::open(directory).with_context(|| directory.display().to_string())?;
+    let about = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", at.as_raw_fd()))?;
+    let mount = about.lines().find_map(|line| line.strip_prefix("mnt_id:")).context("which mount is it on")?.trim();
+    let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
+    let device = mounts
+        .lines()
+        .map(|line| line.split(' ').collect::<Vec<_>>())
+        .find(|fields| fields[0] == mount)
+        .and_then(|fields| {
+            let (major, minor) = fields.get(2)?.split_once(':')?;
+            // As the kernel keeps it: twelve bits of major, twenty of minor.
+            Some((major.parse::<u32>().ok()? << 20) | minor.parse::<u32>().ok()?)
+        })
+        .with_context(|| format!("which device is {} on", directory.display()))?;
+    Ok((at.metadata()?.ino(), device))
 }
 
 impl Kernel {
-    pub fn is_up(pins: &Path) -> bool {
-        pins.join("links/queue").exists()
-    }
-
-    /// Whether what is pinned there is of this build, by a directory with the name of its kernel side.
+    /// Whether what is pinned there is of this build and whole, by a directory with the name of its kernel side: it is made
+    /// last.
     fn is_ours(pins: &Path) -> bool {
         pins.join(build()).exists()
     }
 
+    /// What is pinned under `pins`, to look at. None when nothing is.
+    pub fn standing(pins: &Path) -> anyhow::Result<Option<Self>> {
+        if !pins.try_exists().with_context(|| pins.display().to_string())? {
+            return Ok(None);
+        }
+        ensure!(
+            Self::is_ours(pins),
+            "the gates here are of another build of aftersync, or half made: `systemctl restart aftersync` puts its own there"
+        );
+        Self::open(pins).map(Some)
+    }
+
     /// Goes on with what is pinned under `pins`, or loads the kernel side and pins it there. `directory` is where the
-    /// storage server keeps its layers.
+    /// storage server keeps its layers: what was seen of another directory is of no use.
     pub fn up(pins: &Path, directory: &Path) -> anyhow::Result<Self> {
-        if Self::is_up(pins) && !Self::is_ours(pins) {
-            clear(pins).context("take away the kernel side of another build")?;
+        let at = place(directory)?;
+        if Self::is_ours(pins) {
+            let kernel = Self::open(pins)?;
+            let host = kernel.host()?;
+            if (host.directory, host.device) == at {
+                return Ok(kernel);
+            }
         }
-        if !Self::is_up(pins) {
-            Self::load(pins).with_context(|| format!("load the kernel side into {}", pins.display()))?;
+        Self::off(pins).context("take away what an earlier one left")?;
+        Self::load(pins, at).with_context(|| format!("load the kernel side into {}", pins.display()))?;
+        Self::open(pins)
+    }
+
+    /// Takes everything out of the kernel that is pinned under `pins`, whichever build it is of and however much of it there
+    /// is: what stands at the taps first, then their queues' cards, then the programs and what they kept.
+    pub fn off(pins: &Path) -> anyhow::Result<()> {
+        if !pins.try_exists().with_context(|| pins.display().to_string())? {
+            return Ok(());
         }
+        let mut taps = Vec::new();
+        for link in std::fs::read_dir(pins.join("links")).into_iter().flatten() {
+            let link = link?;
+            if let Some(tap) = link.file_name().to_str().and_then(|name| name.strip_prefix("leaving-")) {
+                taps.push(tap.to_owned());
+                std::fs::remove_file(link.path())?;
+            }
+        }
+        for tap in taps {
+            let _ = run("ip", &["link", "del", &format!("as{tap}")]);
+        }
+        std::fs::remove_dir_all(pins).with_context(|| format!("{} stays", pins.display()))
+    }
+
+    fn open(pins: &Path) -> anyhow::Result<Self> {
         let map = |name: &str| {
             MapHandle::from_pinned_path(pins.join("maps").join(name)).with_context(|| format!("the map {name}"))
         };
@@ -227,7 +274,7 @@ impl Kernel {
             Program::fd_from_pinned_path(pins.join("programs").join(name))
                 .with_context(|| format!("the program {name}"))
         };
-        let kernel = Self {
+        Ok(Self {
             hosts: map("hosts")?,
             layers: map("layers")?,
             scopes: map("scopes")?,
@@ -238,30 +285,23 @@ impl Kernel {
             leaving: program("leaving")?,
             back: program("back")?,
             pins: pins.to_owned(),
-        };
-        let at = std::fs::metadata(directory).with_context(|| directory.display().to_string())?;
-        let mut host = kernel.host()?;
-        // The kernel's own number of a device: twelve bits of major, twenty of minor.
-        let device = (libc::major(at.dev()) << 20) | libc::minor(at.dev());
-        if (host.directory, host.device) != (at.ino(), device) {
-            (host.directory, host.device, host.epoch) = (at.ino(), device, host.epoch.max(1));
-            kernel.hosts.update(&0u32.to_ne_bytes(), bytes(&host), MapFlags::ANY)?;
-        }
-        Ok(kernel)
+        })
     }
 
-    fn load(pins: &Path) -> anyhow::Result<()> {
-        let _ = std::fs::remove_dir_all(pins);
+    fn load(pins: &Path, (directory, device): (u64, u32)) -> anyhow::Result<()> {
         for part in ["maps", "programs", "links"] {
             std::fs::create_dir_all(pins.join(part))?;
         }
-        std::fs::create_dir(pins.join(build()))?;
         let mut object = ObjectBuilder::default().open_memory(OBJECT)?.load()?;
         for mut map in object.maps_mut() {
             let name = map.name().to_string_lossy().into_owned();
             if name == QUEUE {
                 map.attach_struct_ops().context("register the packet queue")?.pin(pins.join("links/queue"))?;
             } else if !name.contains('.') {
+                if name == "hosts" {
+                    let host = RawHost { directory, device, epoch: 1, ..RawHost::default() };
+                    map.update(&0u32.to_ne_bytes(), bytes(&host), MapFlags::ANY)?;
+                }
                 map.pin(pins.join("maps").join(&name))?;
             }
         }
@@ -274,7 +314,7 @@ impl Kernel {
                 _ => {}
             }
         }
-        Ok(())
+        Ok(std::fs::create_dir(pins.join(build()))?)
     }
 
     fn host(&self) -> anyhow::Result<RawHost> {
@@ -311,8 +351,11 @@ impl Kernel {
     /// or copied speaks soon after its tap is there; until the scope is set, everything waits.
     pub fn gate(&self, tap: &str) -> anyhow::Result<()> {
         let at = index(tap)?;
-        if self.side_of(at).is_some() {
+        if self.is_gated(at) {
             return Ok(());
+        }
+        if self.side_of(at).is_some() {
+            self.ungate(at)?;
         }
         let standing = self.stand(&self.leaving, at, &format!("leaving-{at}")).and_then(|()| self.queue(at));
         if standing.is_err() {
@@ -342,16 +385,17 @@ impl Kernel {
 
     /// Takes the gate of the tap with this index away; what waits in it is dropped, as frames on a cut cable are.
     pub fn ungate(&self, tap: u32) -> anyhow::Result<()> {
+        let side = self.side_of(tap);
+        // First of all what says that the gate is whole.
+        let _ = self.sides.delete(&tap.to_ne_bytes());
         for link in [format!("leaving-{tap}"), format!("back-{tap}")] {
             let _ = std::fs::remove_file(self.pins.join("links").join(link));
         }
-        let _ = self.sides.delete(&tap.to_ne_bytes());
-        for (key, side) in self.pairs(&self.sides) {
-            if side == self.side_of(tap) {
+        for (key, other) in self.pairs(&self.sides) {
+            if other == side {
                 let _ = self.sides.delete(&key.to_ne_bytes());
             }
         }
-        let side = self.side_of(tap);
         let _ = run("ip", &["link", "del", &format!("as{tap}")]);
         if let Some(side) = side {
             let _ = self.scopes.delete(&side.to_ne_bytes());
@@ -374,7 +418,12 @@ impl Kernel {
         })
     }
 
-    /// The taps that have a gate, by index.
+    /// Whether the last step of making a gate there was reached. One whose making was cut short lets nothing by.
+    pub fn is_gated(&self, tap: u32) -> bool {
+        matches!(self.sides.lookup(&tap.to_ne_bytes(), MapFlags::ANY), Ok(Some(_)))
+    }
+
+    /// The taps that have a gate, or part of one, by index.
     pub fn gated(&self) -> Vec<u32> {
         self.gates
             .keys()
@@ -500,7 +549,7 @@ impl Kernel {
             };
             gates.push(GateLook {
                 tap: card(gate.tap).unwrap_or_else(|| format!("gone, {}", gate.tap)),
-                waiting: gate.held,
+                waiting: gate.waiting,
                 oldest: Duration::from_nanos(if gate.since == 0 { 0 } else { now.saturating_sub(gate.since) }),
                 waited: gate.waited,
                 dropped: gate.dropped,
@@ -513,13 +562,9 @@ impl Kernel {
         Ok(gates)
     }
 
-    /// Takes everything out of the kernel: every gate, then the programs and what they kept.
     pub fn down(self) -> anyhow::Result<()> {
-        for tap in self.gated() {
-            self.ungate(tap)?;
-        }
         let pins = self.pins.clone();
         drop(self);
-        clear(&pins)
+        Self::off(&pins)
     }
 }

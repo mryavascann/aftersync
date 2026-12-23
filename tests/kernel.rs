@@ -12,8 +12,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use aftersync::keep::{IDLE, Keeper, Places};
-use aftersync::kernel::Kernel;
-use aftersync::mend::{Here, Home};
+use aftersync::kernel::{Kernel, UNSEEN};
+use aftersync::mend::{Here, Home, State};
 use aftersync::order::Order;
 
 const SOON: Duration = Duration::from_millis(150);
@@ -129,9 +129,7 @@ impl Lab {
     fn new() -> Self {
         let storage = Storage::new();
         let pins = PathBuf::from("/sys/fs/bpf/aftersync-test");
-        if let Ok(left) = Kernel::up(&pins, &storage.0) {
-            let _ = left.down();
-        }
+        let _ = Kernel::off(&pins);
         let kernel = match Kernel::up(&pins, &storage.0) {
             Ok(kernel) => Some(kernel),
             // The other tests would only say the same.
@@ -163,9 +161,8 @@ impl Lab {
 
 impl Drop for Lab {
     fn drop(&mut self) {
-        if let Some(kernel) = self.kernel.take() {
-            let _ = kernel.down();
-        }
+        drop(self.kernel.take());
+        let _ = Kernel::off(pins());
         let _ = std::fs::remove_dir_all(self.storage.0.parent().unwrap());
     }
 }
@@ -901,4 +898,381 @@ fn the_kernel_side_of_another_build_is_replaced_and_leaves_nothing_behind() {
     machine.say(3);
     assert_eq!(machine.heard(SOON), [] as [u32; 0]);
     lab.kernel = Some(next);
+}
+
+fn pins() -> &'static Path {
+    Path::new("/sys/fs/bpf/aftersync-test")
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_gate_whose_making_was_cut_short_is_made_again() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), lab.gated(1, &["lyr_a"]));
+    records.list(&[("dsk_a", &[("lyr_a", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a"])]);
+    // The last step of making one was not reached.
+    let sides = libbpf_rs::MapHandle::from_pinned_path(pins().join("maps/sides")).unwrap();
+    let tap = std::fs::read_to_string(format!("/sys/class/net/{}/ifindex", machine.name)).unwrap();
+    libbpf_rs::MapCore::delete(&sides, &tap.trim().parse::<u32>().unwrap().to_ne_bytes()).unwrap();
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0], "half a gate lets nothing by");
+    let mut keeper = records.keeper(&mut lab);
+    look(&mut keeper);
+    machine.say(2);
+    assert_eq!(machine.heard(SOON), [2]);
+    assert_eq!(keeper.kernel().gates().unwrap().len(), 1, "nothing is left of the half one");
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_kernel_side_whose_loading_was_cut_short_is_loaded_again_or_taken_away() {
+    let mut lab = Lab::new();
+    let cut_short = || {
+        for entry in std::fs::read_dir(pins()).unwrap().map(|entry| entry.unwrap().path()) {
+            if entry.to_string_lossy().contains("build-") {
+                std::fs::remove_dir(entry).unwrap();
+            }
+        }
+        std::fs::remove_file(pins().join("programs/know")).unwrap();
+    };
+    drop(lab.kernel.take());
+    cut_short();
+    drop(Kernel::up(pins(), &lab.storage.0).unwrap());
+    cut_short();
+    Kernel::off(pins()).unwrap();
+    assert!(!pins().exists());
+    Kernel::off(pins()).unwrap();
+    lab.kernel = Some(Kernel::up(pins(), &lab.storage.0).unwrap());
+}
+
+#[test]
+#[ignore = "needs root"]
+fn asking_how_it_does_leaves_the_gates_of_another_build_alone() {
+    let mut lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    let build = std::fs::read_dir(pins())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().contains("build-"))
+        .unwrap();
+    std::fs::remove_dir(&build).unwrap();
+    std::fs::create_dir(pins().join("build-other")).unwrap();
+    let asked = Command::new(env!("CARGO_BIN_EXE_aftersync"))
+        .args(["--pins", &pins().display().to_string(), "status"])
+        .output()
+        .unwrap();
+    assert!(!asked.status.success());
+    assert!(String::from_utf8_lossy(&asked.stderr).contains("another build"), "{asked:?}");
+    lab.storage.write("lyr_a", 8192);
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0], "its gate still stands");
+    lab.storage.push("lyr_a", 8192);
+    assert_eq!(machine.heard(SOON), [1]);
+    lab.kernel = None;
+    Kernel::off(pins()).unwrap();
+}
+
+/// On btrfs `stat` names another device than the kernel's own programs see.
+#[test]
+#[ignore = "needs root"]
+fn writes_are_seen_on_btrfs_too() {
+    let at = std::env::temp_dir().join(format!("aftersync-btrfs-{}", std::process::id()));
+    let (image, mount) = (at.with_extension("img"), at.display().to_string());
+    std::fs::create_dir_all(&at).unwrap();
+    File::create(&image).unwrap().set_len(512 << 20).unwrap();
+    let run = |program: &str, arguments: &[&str]| {
+        let done = Command::new(program).args(arguments).output().unwrap();
+        assert!(done.status.success(), "{program}: {}", String::from_utf8_lossy(&done.stderr));
+    };
+    run("mkfs.btrfs", &["-q", &image.display().to_string()]);
+    run("mount", &["-o", "loop", &image.display().to_string(), &mount]);
+    run("btrfs", &["-q", "subvolume", "create", &format!("{mount}/var")]);
+    let storage = Storage(at.join("var/layers"));
+    std::fs::create_dir_all(&storage.0).unwrap();
+    let _ = Kernel::off(pins());
+    let kernel = Kernel::up(pins(), &storage.0).unwrap();
+    let machine = Machine::new(1);
+    kernel.know("lyr_a", None).unwrap();
+    kernel.gate(&machine.name).unwrap();
+    kernel.scope(&machine.name, &["lyr_a".to_owned()]).unwrap();
+    storage.write("lyr_a", 8192);
+    machine.say(1);
+    let before = machine.heard(SOON);
+    storage.push("lyr_a", 8192);
+    let after = machine.heard(SOON);
+    kernel.down().unwrap();
+    run("umount", &[&mount]);
+    std::fs::remove_file(image).unwrap();
+    std::fs::remove_dir(at).unwrap();
+    assert_eq!((before, after), (vec![], vec![1]));
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_storage_server_that_keeps_its_layers_elsewhere_now_is_followed() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    records.list(&[("dsk_a", &[("lyr_a", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a"])]);
+    drop(lab.kernel.take());
+    let mut program = records.program("0");
+    std::thread::sleep(Duration::from_millis(700));
+    // A disk is mounted there, or the store was emptied.
+    std::fs::rename(&lab.storage.0, lab.storage.0.with_extension("before")).unwrap();
+    std::fs::create_dir(&lab.storage.0).unwrap();
+    let ended = (0..60).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        program.try_wait().unwrap()
+    });
+    let _ = program.kill();
+    assert!(!ended.expect("it ends, to be started again").success());
+    let mut program = records.program("0");
+    std::thread::sleep(Duration::from_millis(700));
+    lab.storage.write("lyr_a", 8192);
+    machine.say(1);
+    let before = machine.heard(SOON);
+    lab.storage.push("lyr_a", 8192);
+    let after = machine.heard(SOON);
+    program.kill().unwrap();
+    program.wait().unwrap();
+    lab.kernel = Some(Kernel::up(pins(), &lab.storage.0).unwrap());
+    assert_eq!((before, after), (vec![], vec![1]));
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_machine_whose_writes_are_not_seen_says_nothing_more() {
+    let mut lab = Lab::new();
+    let (records, machine, other) = (Records::new(&lab), Machine::new(1), Machine::new(2));
+    records.list(&[("dsk_a", &[("lyr_a", "live", "-")]), ("dsk_b", &[("lyr_b", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a"]), (&other, &["dsk_b"])]);
+    let mut keeper = records.keeper(&mut lab);
+    lab.storage.write("lyr_a", 8192);
+    lab.storage.push("lyr_a", 8192);
+    look(&mut keeper);
+    machine.say(1);
+    assert_eq!(machine.heard(SOON), [1]);
+    // As a storage server would do it that writes in another way.
+    let log = OpenOptions::new().write(true).open(lab.storage.0.join("lyr_a/0")).unwrap();
+    std::fs::write(records.home.join("bytes"), vec![7; 4 << 20]).unwrap();
+    let from = File::open(records.home.join("bytes")).unwrap();
+    let mut at = 8192;
+    // SAFETY: both are open, and the offset outlives the call.
+    let copied = unsafe {
+        libc::copy_file_range(from.as_raw_fd(), std::ptr::null_mut(), log.as_raw_fd(), &raw mut at, 4 << 20, 0)
+    };
+    assert_eq!(copied, 4 << 20);
+    let began = Instant::now();
+    while !keeper.kernel().gates().unwrap()[0].layers.as_ref().unwrap().contains(&UNSEEN.to_owned()) {
+        assert!(began.elapsed() < Duration::from_secs(10), "nobody noticed");
+        std::thread::sleep(keeper.pass().unwrap());
+    }
+    machine.say(2);
+    other.say(3);
+    assert_eq!(other.heard(SOON), [3]);
+    assert_eq!(machine.heard(SOON), [] as [u32; 0], "nobody knows what of it is in the pool");
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+/// The kernel throws frames away when it is given more at once than it has room for.
+#[test]
+#[ignore = "needs root"]
+fn frames_the_kernel_lost_are_not_waited_for_for_ever() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    let room = "/proc/sys/net/core/netdev_max_backlog";
+    let before = std::fs::read_to_string(room).unwrap();
+    lab.storage.write("lyr_a", 8192);
+    for word in 0..200 {
+        machine.say(word);
+    }
+    std::fs::write(room, "1").unwrap();
+    lab.storage.push("lyr_a", 8192);
+    let heard = machine.heard(SOON);
+    std::fs::write(room, before).unwrap();
+    assert!(heard.len() < 200, "none was lost, and this test says nothing");
+    assert!(heard.is_sorted());
+    // The last ones may be among the lost. The next one that comes back tells of them.
+    machine.say(1000);
+    assert_eq!(machine.heard(SOON), [1000]);
+    let waited = lab.kernel().gates().unwrap()[0].waited;
+    machine.say(1001);
+    assert_eq!(machine.heard(SOON), [1001]);
+    let gate = &lab.kernel().gates().unwrap()[0];
+    assert_eq!((gate.waiting, gate.waited), (0, waited), "it went on untouched");
+}
+
+#[test]
+#[ignore = "needs root"]
+fn all_that_waited_is_let_go_at_once_and_none_of_it_is_lost() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    // SAFETY: a plain call with a value of ours.
+    unsafe {
+        let room: libc::c_int = 32 << 20;
+        libc::setsockopt(
+            machine.outside.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_RCVBUFFORCE,
+            (&raw const room).cast(),
+            size_of_val(&room) as u32,
+        );
+    }
+    lab.storage.write("lyr_a", 8192);
+    for word in 0..15000 {
+        machine.say(word);
+    }
+    assert_eq!(lab.kernel().gates().unwrap()[0].waiting, 15000);
+    lab.storage.push("lyr_a", 8192);
+    let heard = machine.heard(SOON);
+    println!("{} of 15000 frames that waited together arrived", heard.len());
+    assert_eq!(heard, (0..15000).collect::<Vec<_>>());
+}
+
+#[test]
+#[ignore = "needs root"]
+fn with_no_list_to_be_had_a_new_layer_does_not_stop_every_machine() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    records.list(&[("dsk_a", &[("lyr_a", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a"])]);
+    let mut keeper = records.keeper(&mut lab);
+    look(&mut keeper);
+    // The control node goes down as a copy of some other machine's disk is made.
+    std::fs::remove_file(records.home.join("listing")).unwrap();
+    let made = push(&lab.storage.0, "lyr_new", "virtax-push-lyr_new");
+    let began = Instant::now();
+    let pushed = loop {
+        keeper.pass().unwrap();
+        if let Ok(read) = made.recv_timeout(Duration::from_millis(20)) {
+            break read;
+        }
+        assert!(began.elapsed() < Duration::from_secs(8), "its push waits for a list that does not come");
+    };
+    assert_eq!(pushed, b"written");
+    assert!(began.elapsed() > Duration::from_secs(2), "a list may only be late");
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_layer_of_a_machine_whose_other_disk_is_not_listed_yet_stays_under_every_machine() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    records.list(&[("dsk_a", &[("lyr_a", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a"])]);
+    let mut keeper = records.keeper(&mut lab);
+    look(&mut keeper);
+    // At once its first disk is copied, and a second one is put into it, which no list has yet.
+    records.held(&[(&machine, &["dsk_a", "dsk_b"])]);
+    records.list(&[("dsk_a", &[("lyr_a", "frozen", "no"), ("lyr_c", "live", "-")])]);
+    lab.storage.write("lyr_c", 8192);
+    machine.say(1);
+    for _ in 0..20 {
+        keeper.pass().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(machine.heard(SOON), [] as [u32; 0], "what it wrote there is on its way");
+    lab.storage.push("lyr_c", 8192);
+    assert_eq!(machine.heard(SOON), [1]);
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+/// Nothing is written to the disk after the copy, so that the storage server never asks to bring the new layer to the pool.
+#[test]
+#[ignore = "needs root"]
+fn a_frozen_layer_is_put_on_the_disk_though_nobody_writes_above_it() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    let rows = [("lyr_2", "frozen", "no"), ("lyr_1", "frozen", "no"), ("lyr_3", "live", "-")];
+    records.list(&[("dsk_a", &rows)]);
+    records.held(&[(&machine, &["dsk_a"])]);
+    lab.storage.write("lyr_2", 8192);
+    lab.storage.write("lyr_1", 8192);
+    let mut keeper = records.keeper(&mut lab);
+    look(&mut keeper);
+    std::thread::sleep(IDLE + Duration::from_millis(100));
+    look(&mut keeper);
+    assert_eq!(records.state("lyr_1"), Some(Here::Open), "the storage server has not made a layer above it");
+    std::fs::create_dir(lab.storage.0.join("lyr_3")).unwrap();
+    let began = Instant::now();
+    while records.state("lyr_1") != Some(Here::Synced) {
+        assert!(began.elapsed() < Duration::from_secs(5), "{:?}", records.state("lyr_1"));
+        keeper.pass().unwrap();
+        assert!(
+            records.state("lyr_1") == Some(Here::Open) || records.state("lyr_2") == Some(Here::Synced),
+            "from the bottom up, or a power cut leaves the later half only"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+/// Until all is in the pool that machines said before they had a gate, a power cut is not mended: what is here is all there is.
+#[test]
+#[ignore = "needs root"]
+fn what_was_said_before_there_was_a_gate_is_waited_for() {
+    let mut lab = Lab::new();
+    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    let home = Home::new(&records.home.join("home")).unwrap();
+    records.list(&[("dsk_a", &[("lyr_a", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a"])]);
+    lab.storage.write("lyr_a", 16384);
+    let mut keeper = records.keeper(&mut lab);
+    assert!(home.is_loose());
+    look(&mut keeper);
+    lab.storage.push("lyr_a", 8192);
+    look(&mut keeper);
+    assert!(home.is_loose(), "half of it is on its way");
+    lab.storage.write("lyr_a", 20480);
+    lab.storage.push("lyr_a", 16384);
+    until(&mut keeper, "all of it is there", || (!home.is_loose()).then_some(()));
+    // The next one finds every gate where it was.
+    lab.kernel = Some(keeper.into_kernel());
+    let keeper = records.keeper(&mut lab);
+    assert!(!home.is_loose());
+    lab.kernel = Some(keeper.into_kernel());
+}
+
+#[test]
+#[ignore = "needs root"]
+fn it_does_not_go_on_over_a_death_that_was_not_mended() {
+    let mut lab = Lab::new();
+    let (records, home) = (Records::new(&lab), Home::new(&lab.storage.0.parent().unwrap().join("home")).unwrap());
+    let state = State { boot: "before".to_owned(), layers: [("lyr_a".to_owned(), Here::Open)].into() };
+    home.keep(&state).unwrap();
+    let places =
+        Places { layers: records.layers.clone(), held: "/none".into(), taps: "astest".to_owned(), listing: vec![] };
+    let Err(error) = Keeper::new(lab.kernel.take().unwrap(), places, home.clone()) else {
+        panic!("it began over what mend has to know");
+    };
+    assert!(format!("{error:#}").contains("mend"), "{error:#}");
+    assert_eq!(home.state().unwrap(), Some(state));
+}
+
+#[test]
+#[ignore = "needs root"]
+fn it_gives_signs_of_life() {
+    let mut lab = Lab::new();
+    let records = Records::new(&lab);
+    records.list(&[]);
+    drop(lab.kernel.take());
+    let socket = std::os::unix::net::UnixDatagram::bind(records.home.join("notify")).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    // SAFETY: this program's tests run one at a time.
+    unsafe { std::env::set_var("NOTIFY_SOCKET", records.home.join("notify")) };
+    let mut program = records.program("0");
+    unsafe { std::env::remove_var("NOTIFY_SOCKET") };
+    let mut said = Vec::new();
+    for _ in 0..5 {
+        let mut word = [0; 32];
+        let Ok(length) = socket.recv(&mut word) else { break };
+        said.push(String::from_utf8_lossy(&word[..length]).into_owned());
+    }
+    program.kill().unwrap();
+    program.wait().unwrap();
+    assert!(said.contains(&"READY=1".to_owned()), "{said:?}");
+    assert!(said.iter().filter(|word| *word == "WATCHDOG=1").count() >= 3, "{said:?}");
 }

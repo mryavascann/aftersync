@@ -14,7 +14,7 @@ mod linux {
 
     use aftersync::check;
     use aftersync::keep::{self, Keeper, Places};
-    use aftersync::kernel::Kernel;
+    use aftersync::kernel::{Kernel, UNSEEN};
     use aftersync::mend::{self, Home, Mended};
     use anyhow::Context;
     use clap::{Parser, Subcommand};
@@ -63,7 +63,6 @@ mod linux {
 
     pub fn main() -> anyhow::Result<()> {
         let flags = Flags::parse();
-        let kernel = || Kernel::up(&flags.pins, &flags.layers);
         let places = Places {
             layers: flags.layers.clone(),
             held: flags.held.clone(),
@@ -72,29 +71,43 @@ mod linux {
         };
         match flags.command {
             Command::Run => {
-                std::fs::create_dir_all(&places.layers)?;
-                keep::run(Keeper::new(kernel()?, places, Home::new(&flags.home)?)?)
+                keep::run(Keeper::new(Kernel::up(&flags.pins, &flags.layers)?, places, Home::new(&flags.home)?)?)
             }
             Command::Check => {
-                println!("it fits: {}", check::check(&places).context("this virtax does not fit")?);
+                println!("this virtax fits. {}", check::check(&places).context("this virtax does not fit")?);
                 Ok(())
             }
             Command::Status => {
-                if !Kernel::is_up(&flags.pins) {
+                let Some(kernel) = Kernel::standing(&flags.pins)? else {
                     println!("off: what machines say leaves at once");
                     return Ok(());
+                };
+                status(&kernel)?;
+                if flags.home.exists() && Home::new(&flags.home)?.is_loose() {
+                    println!(
+                        "what was said before the gates stood is still on its way to the pool: until it is there, a power cut \
+                         leaves what it leaves without aftersync"
+                    );
                 }
-                status(&kernel()?)
+                Ok(())
             }
-            Command::Off => match Kernel::is_up(&flags.pins) {
-                true => kernel()?.down(),
-                false => Ok(()),
-            },
+            Command::Off => {
+                // It would put them back.
+                let _ = std::process::Command::new("systemctl").args(["stop", "aftersync.service"]).output();
+                if flags.home.exists() {
+                    Home::new(&flags.home)?.loosen()?;
+                }
+                Kernel::off(&flags.pins)
+            }
             Command::Mend => {
                 match Home::new(&flags.home)?.mend(&flags.layers, &mend::boot()?)? {
                     Mended::Nothing(why) => println!("nothing to mend: {why}"),
                     Mended::SetAside(layers) => {
-                        println!("the server died; to be read from the pool: {}", layers.join(", "))
+                        println!(
+                            "the server died; to be read from the pool: {}. What was here of them is in {} for a day",
+                            layers.join(", "),
+                            mend::aside(&flags.layers).display()
+                        )
                     }
                 }
                 Ok(())
@@ -112,6 +125,9 @@ mod linux {
         for gate in kernel.gates()? {
             let waits = match &gate.layers {
                 None => "not told yet: nothing leaves".to_owned(),
+                Some(names) if names.iter().any(|name| name == UNSEEN) => {
+                    "this virtax writes in a way this build does not see: nothing leaves".to_owned()
+                }
                 Some(names) => {
                     let on_its_way: Vec<String> = layers
                         .iter()
@@ -141,7 +157,7 @@ mod linux {
         let look = kernel.look()?;
         if look.strangers > 0 {
             println!(
-                "{} layers are written that no disk is known to have: every machine waits for them",
+                "layers written that no disk is known to have, so that every machine waits for them: {}",
                 look.strangers
             );
         }

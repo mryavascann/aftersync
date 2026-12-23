@@ -9,7 +9,7 @@ import json, os, subprocess, sys, time
 
 from logs import behind
 from node import *
-from vx import boot, end, ex, rec, spread, vx
+from vx import boot, end, ex, flushes, rec, spread, vx
 
 CUTS = "cuts" in sys.argv
 WAITS = sys.argv[2] if len(sys.argv) > 2 and not CUTS else None
@@ -51,9 +51,10 @@ def first(app):
 
 
 def times(app, count=25):
-    """One client, one thing after the other, each on a connection of its own: from before it connects until it has the answer."""
-    path = f"/tmp/{app}-{time.monotonic():.0f}.tsv"; ask(app, path, NEXT[app], count + 3); NEXT[app] += count + 3
-    with open(path) as f: return spread([float(line.split("\t")[2]) * 1e3 for line in list(f)[3:]])
+    """One client, one thing after the other, each on a connection of its own: from before it connects until it has the answer.
+    And how often the machine flushed its disk for each, by its own kernel's count."""
+    path = f"/tmp/{app}-{time.monotonic():.0f}.tsv"; had = flushes(M[app]); ask(app, path, NEXT[app], count + 3); NEXT[app] += count + 3
+    with open(path) as f: return spread([float(line.split("\t")[2]) * 1e3 for line in list(f)[3:]]) | dict(flushes_each=round((flushes(M[app]) - had) / (count + 3), 1))
 
 
 def wear(which):

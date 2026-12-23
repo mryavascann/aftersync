@@ -35,6 +35,11 @@ def boot(image, name=None):
     return disk
 
 
+def flushes(m):
+    """How often the machine has flushed its disk since it started, by its own kernel's count."""
+    return int(ex(m, "cat", "/sys/block/vda/stat").split()[15])
+
+
 def _said(command):
     r = subprocess.run(command, shell=True, capture_output=True, text=True)
     return r.stdout.strip() or None

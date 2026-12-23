@@ -26,7 +26,7 @@ It is not about Postgres. The same with Redis, which syncs every write here, and
 |---|---|---|---|
 <!-- programs -->
 
-The last table is about the disk as a whole. Right after a disk is copied, its writes go to a new layer, and virtax pushes the old layer and the new one side by side. If the server dies then, the pool can hold a later write without an earlier one, though the machine flushed between the two: a disk that never existed, which no database is built to recover from. Here a program writes numbered 64 KiB records and flushes each before the next. Each number is one death of the server.
+The last table is about the disk as a whole. Right after a disk is copied, its writes go to a new layer, and virtax pushes the old layer and the new one side by side. If the server dies then, the pool can hold a later write without an earlier one, though the machine flushed between the two. In one of these deaths records 0 to 1,925 and 5,978 to 6,194 came back, and nothing in between. No such disk ever existed, and no database is built to recover from it. Here a program writes numbered 64 KiB records and flushes each before the next. Each number is one death of the server.
 
 | The server dies, after a copy | Pool | Plain virtax: later records there, earlier ones not | With aftersync |
 |---|---|---|---|
@@ -92,9 +92,9 @@ It is one Rust program with its eBPF inside, and two systemd units. It needs ker
   └─────┘         a packet queue in eBPF
 ```
 
-**1. What is written and what is safe.** virtax keeps each layer of a disk as a log in 64 MiB files, with a small `pushed` file that says how much of the log the pool has. An eBPF program on `vfs_write` sees the storage server write both, and keeps two numbers per layer: written, and in the pool. The write itself opens the gate: nobody polls, and virtax is not asked.
+**1. What is written and what is safe.** virtax keeps each layer of a disk as a log in 64 MiB files, with a small `pushed` file that says how much of the log the pool has. An eBPF program on `vfs_write` sees the storage server write both, and keeps two numbers per layer: written, and in the pool. They are up to date the moment the write returns; no file is polled, and virtax is not asked.
 
-**2. The gate.** At every machine's tap stands a program ahead of virtax's own. If all that was written under the machine is in the pool, the frame passes untouched. If not, it goes through a packet queue that we wrote in eBPF (`Qdisc_ops`, new enough that few have used it). Each frame that waits closes an *epoch*, and each write belongs to the epoch it was made in. So however many layers and disks a machine stands on, a frame needs just one number, and its order never changes.
+**2. The gate.** At every machine's tap stands a program ahead of virtax's own. If all that was written under the machine is in the pool, the frame passes untouched. If not, it goes through a packet queue that we wrote in eBPF (`Qdisc_ops`, new enough that few have used it). Each frame that waits closes an *epoch*, and each write belongs to the epoch it was made in. So however many layers and disks a machine stands on, a frame needs just one number, and its order never changes. While the first frame waits, the queue looks at those numbers again on a kernel timer: after 50 µs at first, then after an eighth of the time waited so far, 1 ms at most.
 
 **3. Which layers are under which machine.** A copy, a capture, a wake or a second disk changes that in the middle of traffic. virtax's own records say whose a layer is, but only a moment after its first write. Until a new layer is placed, every machine waits for what is on its way in it, since it could be any machine's. To keep that moment from reaching the neighbours, the storage server is held as it opens a new layer (fanotify) until the right gate knows about it.
 
@@ -106,7 +106,7 @@ What a gate holds is the machine's network. `vx machine exec` and the console ar
 
 ## What it costs
 
-Median of 25 in ms, and in brackets what one in ten takes longer than; two turns each. The last column is virtax with [one function changed](prove/flush-waits.py) so that every flush waits for the pool. An upload to Nextcloud flushes 42 times, a new issue in Gitea 11 times.
+Median of 25 in ms, and in brackets what one in ten takes longer than; two turns each. The last column is virtax with [one function changed](prove/flush-waits.py) so that every flush waits for the pool.
 
 | | Pool | Plain virtax | With aftersync | Every flush waits |
 |---|---|---|---|---|
@@ -137,6 +137,6 @@ Holding output until the writes behind it are durable is an old and good idea: [
 | `tests/kernel.rs` | tests against a real kernel, with a stand-in for the storage server |
 | `prove/` | the experiments. Each says at its top what it asks: `cut.py`, `order.py`, `keys.py`, `apps.py`, `install.py`, `change.py`, `pause.py`, `stream.py`, `born.py` |
 
-`cargo test` needs root and a 6.17 kernel for `tests/kernel.rs`; `.github/workflows/check.yml` runs it on every push.
+`cargo test` runs anywhere; `cargo test --test kernel -- --ignored --test-threads=1` needs root and a 6.17 kernel. `.github/workflows/check.yml` runs both on every push.
 
 By team Yavascan, for the virtax Holiday Hackathon. MIT.

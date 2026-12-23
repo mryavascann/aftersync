@@ -9,7 +9,8 @@
 //! gate has been told of the layer. Otherwise the first write to it is one that nobody knows the machine of, and every machine
 //! waits for it until that is found out.
 //!
-//! Nothing else waits. When this program ends, however it ends, the kernel lets all that wait go on.
+//! Nothing else waits. When this program ends, however it ends, the kernel lets all that wait go on. When it hangs, systemd
+//! hears no sign of life from here any more, and ends it.
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
 use std::io::{Error, ErrorKind};
@@ -21,11 +22,19 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 
+use crate::systemd;
+
 /// What the names of the storage server's threads that bring a layer to the pool begin with.
 const PUSH: &str = "virtax-push";
 
 /// How long the storage server may be kept from a new layer. Then it goes on, and all machines wait for the layer instead.
 const LONGEST: Duration = Duration::from_secs(1);
+
+/// How long nobody may have said what may go on, before the signs of life stop. Many gates are made in one go at a start.
+const HUNG: Duration = Duration::from_secs(30);
+
+/// How often there is one, at least.
+const BEAT: Duration = Duration::from_secs(1);
 
 static ONE: u64 = 1;
 
@@ -42,6 +51,8 @@ struct Shared {
     /// The thread that says what may go on. It looks into new layers itself.
     keeper: i32,
     layer: Mutex<Layers>,
+    /// When somebody last said that they look after what waits.
+    alive: Mutex<Instant>,
 }
 
 /// Layers by the names of their directories, and what waits, each by the descriptor it was asked about with.
@@ -74,7 +85,14 @@ impl Order {
             ensure!(bell >= 0, "a bell: {}", Error::last_os_error());
             (group, OwnedFd::from_raw_fd(bell), libc::gettid())
         };
-        let shared = Arc::new(Shared { group, bell, layers: layers.canonicalize()?, keeper, layer: Mutex::default() });
+        let shared = Arc::new(Shared {
+            group,
+            bell,
+            layers: layers.canonicalize()?,
+            keeper,
+            layer: Mutex::default(),
+            alive: Mutex::new(Instant::now()),
+        });
         // The storage server opens a new layer's directory, to sync it, before it writes the layer or pushes it.
         shared.mark(libc::FAN_MARK_ADD, libc::FAN_OPEN_PERM | libc::FAN_ONDIR, &shared.layers)?;
         let answers = Arc::clone(&shared);
@@ -96,6 +114,11 @@ impl Order {
     pub fn ringer(&self) -> impl Fn() + Send + 'static {
         let shared = Arc::clone(&self.0);
         move || shared.ring()
+    }
+
+    /// Whoever says what may go on is at work. Without this for [`HUNG`], systemd ends us, and nothing waits any more.
+    pub fn alive(&self) {
+        *self.0.alive.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
     }
 
     /// The new layers the storage server is kept from.
@@ -210,8 +233,15 @@ impl Shared {
     fn answer(&self) -> anyhow::Result<()> {
         // Room for many events, and aligned as they are.
         let mut events = [0u64; 512];
+        let mut beaten: Option<Instant> = None;
         loop {
-            let left = self.hurry()?.map_or(-1, |left| left.as_millis() as i32 + 1);
+            let left = self.hurry()?.unwrap_or(BEAT).min(BEAT).as_millis() as i32 + 1;
+            if beaten.is_none_or(|at| at.elapsed() >= BEAT / 2)
+                && self.alive.lock().unwrap_or_else(PoisonError::into_inner).elapsed() < HUNG
+            {
+                systemd::tell("WATCHDOG=1")?;
+                beaten = Some(Instant::now());
+            }
             let mut ready = libc::pollfd { fd: self.group.as_raw_fd(), events: libc::POLLIN, revents: 0 };
             // SAFETY: one descriptor, open as long as we are; and the buffer takes as much as is said.
             let read = unsafe {

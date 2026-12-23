@@ -4,7 +4,7 @@ stream.py OUT [TURNS]"""
 import statistics as st, subprocess, sys, time
 
 from node import *
-from vx import boot, end, ex, rec, vx
+from vx import boot, end, ex, flushes, rec, vx
 
 TURNS, SIZE = int(sys.argv[2]) if len(sys.argv) > 2 else 3, 192
 GET = "import sys,time,urllib.request as u; t=time.time(); n=0; r=u.urlopen(sys.argv[1], timeout=60)\nwhile b := r.read(1 << 20): n += len(b)\nprint(n / 1e6 / (time.time() - t))"
@@ -23,11 +23,6 @@ def rate():
 WRITE = "while :; do dd if=/dev/zero of=/w bs=16k count=1 conv=fsync,notrunc 2>/dev/null; usleep 20000; done"
 
 
-def flushes():
-    """How often the machine has flushed its disk since it started, by its own kernel's count."""
-    return int(ex(M, "cat", "/sys/block/vda/stat").split()[15])
-
-
 try:
     for attempt in range(60):
         try: rate(); break
@@ -37,8 +32,8 @@ try:
         ours = Ours(on)
         for writes in (False, True):
             if writes: w = subprocess.Popen(["vx", "machine", "exec", M, "--no-terminal", "--", "sh", "-c", WRITE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1)
-            began, had = time.monotonic(), flushes(); all[on, writes] += [rate() for _ in range(3)]
-            if writes: often[on].append(round((flushes() - had) / (time.monotonic() - began)))
+            began, had = time.monotonic(), flushes(M); all[on, writes] += [rate() for _ in range(3)]
+            if writes: often[on].append(round((flushes(M) - had) / (time.monotonic() - began)))
             if writes: w.kill(); host(f"vx machine exec {M} --no-terminal -- killall sh; true"); time.sleep(.5)
         if on: print(ours.status())
         ours.reboot()

@@ -44,25 +44,26 @@ fn written(directory: &Path, own: u64) -> anyhow::Result<u64> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(error).with_context(|| directory.display().to_string()),
     };
-    let mut end = 0;
+    let mut ordinals = Vec::new();
     for entry in entries {
-        let entry = entry?;
-        let Some(ordinal) = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok()) else {
-            continue;
-        };
-        let file = match File::open(entry.path()) {
+        ordinals.extend(entry?.file_name().to_str().and_then(|name| name.parse::<u64>().ok()));
+    }
+    ordinals.sort_unstable();
+    for ordinal in ordinals.into_iter().rev() {
+        let at = directory.join(ordinal.to_string());
+        let file = match File::open(&at) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error).with_context(|| entry.path().display().to_string()),
+            Err(error) => return Err(error).with_context(|| at.display().to_string()),
         };
         let size = file.metadata()?.len();
         if ordinal * size >= own
             && let Some(data) = data_end(&file, size)?
         {
-            end = end.max(ordinal * size + data);
+            return Ok(ordinal * size + data);
         }
     }
-    Ok(end)
+    Ok(0)
 }
 
 fn data_end(file: &File, size: u64) -> anyhow::Result<Option<u64>> {

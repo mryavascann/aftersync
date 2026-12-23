@@ -9,7 +9,7 @@ import node
 from logs import LAYERS, behind
 from node import *
 from pg import *
-from vx import end, ex, rec, vx
+from vx import ABOUT, end, ex, rec, vx
 
 NEWER, WHO = sys.argv[2], os.environ["SUDO_USER"]
 FAR = os.environ.get("FAR") or "0"
@@ -32,7 +32,7 @@ def newer():
 
 def dies():
     """The server goes with all it had of its machines' disks, and boots again as an installed one does."""
-    kill_all(); host(f"systemctl kill -s KILL aftersync; systemctl stop {MINE}; rm -f {HOME}/closed; {OURS} off"); host(f"rm -rf {LAYERS}/*"); other_boot()
+    kill_all(); host(f"systemctl kill -s KILL aftersync; systemctl stop {MINE}; rm -f {HOME}/closed; {OURS} {FORGET}"); host(f"rm -rf {LAYERS}/*"); other_boot()
 
 
 def round_(on, k, meanwhile=lambda: None):
@@ -57,6 +57,7 @@ by_hand()
 try:
     rec("at first", dict(release=release(), installed=must("./install.sh").splitlines()[-1], fits=must(f"{OURS} check")))
     reached(); path = "/tmp/before.tsv"; clients = Load(path); time.sleep(3); clients.all_answered(); clients.stop(); print(newer()); ready(); r = after(path)
+    ABOUT["virtax"] = release()     # what all the rest is measured with
     rec("virtax changed under it", dict(release=release(), fits=must(f"{OURS} check"), told=r["told"], gone=r["gone"], ours=host(f"systemctl is-active {MINE}").split()))
     good &= r["gone"] == 0; print(host(f"{OURS} status"), said()); pool(FAR)
 

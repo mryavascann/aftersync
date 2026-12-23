@@ -13,3 +13,5 @@ pub mod kernel;
 pub mod mend;
 #[cfg(target_os = "linux")]
 pub mod order;
+#[cfg(target_os = "linux")]
+pub mod systemd;

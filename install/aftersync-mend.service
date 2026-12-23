@@ -1,7 +1,7 @@
 [Unit]
 Description=After the server died, have virtax read what was open from the pool
 Documentation=https://github.com/mryavascann/aftersync
-RequiresMountsFor=/var/lib/virtax /var/lib/aftersync
+RequiresMountsFor=/var/lib/virtax/storage /var/lib/aftersync
 Before=virtax-storage.service
 # The storage server requires this, so stopping it by hand would stop every machine's disk. It stops when the server does.
 RefuseManualStop=yes
@@ -12,6 +12,8 @@ RemainAfterExit=yes
 ExecStart=/usr/local/bin/aftersync mend
 # The storage server stops first: it is ordered after this.
 ExecStop=/usr/local/bin/aftersync close
+# It writes out all that is not on this server's disk yet.
+TimeoutStopSec=15min
 
 [Install]
 RequiredBy=virtax-storage.service

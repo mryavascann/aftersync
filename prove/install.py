@@ -58,7 +58,7 @@ def in_order():
     by_hand()
     for m in (M, NEIGHBOUR): vx("machine", "stop", m, "--wait")
     must(f"systemctl stop aftersync {UNITS}"); must("systemctl stop aftersync-mend"); noted = os.path.exists(f"{HOME}/closed")
-    other_boot(); host(f"{OURS} off")
+    other_boot(); must(f"{OURS} {FORGET}")
     must(f"systemctl start {UNITS} aftersync"); [vx("machine", "start", m, "--wait") for m in (M, NEIGHBOUR)]
     return dict(noted=noted, said=host("journalctl -u aftersync-mend -n 3 --no-pager -o cat"))
 

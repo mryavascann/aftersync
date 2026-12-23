@@ -4,6 +4,7 @@ Documentation=https://github.com/mryavascann/aftersync
 After=aftersync-mend.service
 Before=virtax-storage.service virtax-worker.service
 Wants=aftersync-mend.service
+RequiresMountsFor=/var/lib/virtax/storage /var/lib/aftersync
 # It is started again however often it ends, as virtax's own units are.
 StartLimitIntervalSec=0
 
@@ -12,6 +13,9 @@ Type=notify
 ExecStart=/usr/local/bin/aftersync run
 Restart=always
 RestartSec=1
+# The storage server waits for its answers. If it hangs it is ended, and the kernel lets all that waits for them go on.
+WatchdogSec=5
+WatchdogSignal=SIGKILL
 
 [Install]
 WantedBy=multi-user.target virtax-worker.service

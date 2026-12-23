@@ -1,0 +1,46 @@
+# The program for those who do not build it: made on the oldest system virtax runs on, then installed on a newer one and tried there.
+name: release
+on: { push: { tags: ["v*", "try-*"] } }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get -qq update && sudo apt-get -qq install -y clang libbpf-dev libelf-dev zlib1g-dev >/dev/null
+      - run: cargo build --release --locked
+      - run: |
+          mkdir package && tar czf "package/aftersync-linux-$(uname -m).tar.gz" install LICENSE -C target/release aftersync
+          cd package && sha256sum *.tar.gz | tee SHA256SUMS && tar tzvf *.tar.gz
+      - uses: actions/upload-artifact@v7
+        with: { name: package, path: package }
+  try:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { name: package, path: /tmp/package }
+      - run: |
+          sudo apt-get -qq update && sudo apt-get -qq install -y iproute2 ethtool python3-psycopg gcc >/dev/null
+          WAN=1 OWN=1 bash prove/node.sh
+      - name: as someone without a checkout does it
+        run: |
+          mkdir /tmp/empty && cp install.sh /tmp/empty && cd /tmp/empty
+          sudo AFTERSYNC_FROM=file:///tmp/package ./install.sh && systemctl is-active aftersync && sudo ./install.sh remove
+      - name: under a load
+        run: |
+          mkdir -p out target/release && tar xzf /tmp/package/*.tar.gz -C target/release aftersync
+          sudo env PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" PYTHONPATH=prove python3 prove/install.py out/install.json
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: try
+    runs-on: ubuntu-26.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v7
+        with: { name: package, path: package }
+      - run: gh release create "$GITHUB_REF_NAME" package/* --repo "$GITHUB_REPOSITORY" --title "aftersync $GITHUB_REF_NAME" --notes "sudo ./install.sh takes this one."
+        env: { GH_TOKEN: "${{ github.token }}" }
