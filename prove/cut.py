@@ -35,9 +35,17 @@ def all_in_the_pool(limit=60):
         time.sleep(.02)
 
 
-def frozen_here():
-    """Which layers aftersync noted as frozen, and how many files it says they have at most."""
-    return {name: here["frozen"] for name, here in json.load(open(f"{HOME}/open.json"))["layers"].items() if isinstance(here, dict)}
+def killed_at_the_note(ours, limit=10):
+    """Kills aftersync as soon as it has noted a layer of two files or more as frozen, before it has it on this server's disk whole.
+    Says which, and how many files it says they have at most."""
+    def noted(): return {n: here["frozen"] for n, here in json.load(open(f"{HOME}/open.json"))["layers"].items() if isinstance(here, dict)}
+    began = time.time()
+    while max(noted().values(), default=0) < 18:
+        if time.time() - began > limit: raise RuntimeError(f"no layer of two files was noted as frozen: {noted()}")
+        time.sleep(.001)
+    ours.kill(); frozen = noted()
+    if max(frozen.values(), default=0) < 18: raise RuntimeError("the layer was whole here before aftersync died")
+    return frozen
 
 
 def whole_there(names, limit=60):
@@ -75,13 +83,13 @@ def one(kind, on, k):
     if kind in ("stuck", "whole"):
         subprocess.Popen(["bash", "prove/far.sh", "14000" if kind == "stuck" else "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1.5)
         for c in "ab":
-            copies.append(subprocess.Popen(["vx", "disk", "copy", BOOT, "--name", f"{c}{int(on)}{k}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)); time.sleep(2)
+            copies.append(subprocess.Popen(["vx", "disk", "copy", BOOT, "--name", f"{c}{int(on)}{k}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            if kind == "whole" and c == "b": frozen = killed_at_the_note(ours)
+            time.sleep(2)
             if c == "a": subprocess.Popen(["vx", "machine", "exec", M, "--no-terminal", "--", "sh", "-c", "dd if=/dev/urandom of=/var/lib/postgresql/more bs=1M count=150 conv=fsync"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(2)
         print("copies asked for:", [c.poll() for c in copies], storage_said("frozen|sealed|new layer"), open(f"{HOME}/open.json").read() if on else "")
     if kind == "whole":
-        frozen = frozen_here(); ours.kill(); must("bash prove/far.sh go"); [c.wait() for c in copies]
-        if max(frozen.values(), default=0) < 18: raise RuntimeError(f"no layer of two files was frozen that the pool had nothing of: {frozen}")
-        whole_there(set(frozen)); print("whole in the pool, and noted here:", frozen_here())
+        must("bash prove/far.sh go"); [c.wait() for c in copies]; whole_there(set(frozen)); print("whole in the pool, and noted here:", frozen)
     if kind == "off":
         if on: ours.kill(); must(f"{OURS} off")
         time.sleep(4)
