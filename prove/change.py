@@ -78,8 +78,8 @@ try:
         # The way out. The clients have been waiting for a while, each on the connection it began with; and virtax's worker, that
         # has our unit started with it, does not bring the gates back.
         must("./install.sh"); fresh(space="far"); reached(); clients = Load("/tmp/off.tsv"); time.sleep(2); silence(); began = time.monotonic(); must(f"{OURS} off"); took = time.monotonic() - began; time.sleep(4)
-        first = next((x[2] for x in told("/tmp/off.tsv") if x[2] > began), None); must("systemctl restart virtax-worker"); time.sleep(3); off = host(f"{OURS} status"); must(f"{OURS} on"); time.sleep(2); on = host(f"{OURS} status")
-        rec("switched off while the pool is silent", dict(first_reply_after_ms=first and round((first - began) * 1e3), took_ms=round(took * 1e3), off=off, on=on.splitlines()[:3])); good &= bool(first) and first - began < 1 and off.startswith("off") and "virtax-x" in on
+        first = next((x[2] for x in told("/tmp/off.tsv") if x[2] > began), None); must("systemctl restart virtax-worker"); time.sleep(3); off = host(f"{OURS} status"); on = must(f"{OURS} on")
+        rec("switched off while the pool is silent", dict(first_reply_after_ms=first and round((first - began) * 1e3), took_ms=round(took * 1e3), off=off, on=on.splitlines()[:3])); good &= bool(first) and first - began < 1 and off.startswith("off") and "virtax-x" in on and "no gate" not in on
         pool(FAR); time.sleep(8); clients.stop()
 
     # A third disk, that has something in it and is not written any more, does not keep the machine from being heard.

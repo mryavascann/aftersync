@@ -78,13 +78,14 @@ The script makes the server a virtax node, runs the clients in a network namespa
 aftersync is for a server that runs virtax by itself, control and worker in one: it asks virtax's control program there which layers a disk has. It needs kernel 6.17, as virtax does.
 
 ```bash
+git clone https://github.com/mryavascann/aftersync && cd aftersync
 sudo ./install.sh            # the program built in this checkout, or else the released one, checked by its SHA-256
 sudo aftersync status        # what is held now, and for which layer
-sudo aftersync off           # releases everything and takes the gates away, until `sudo aftersync on`
+sudo aftersync off           # releases everything and takes the gates away; `sudo aftersync on` puts them back
 sudo ./install.sh remove     # all of it goes, with the copies it set aside; machines and their disks are not touched
 ```
 
-To build it: `sudo apt install clang libbpf-dev libelf-dev zlib1g-dev`, then `cargo build --release`. Machines keep running and connections stay open while it is installed. Replies pause until what is already on its way is in the pool.
+To build it: `sudo apt install clang libbpf-dev libelf-dev zlib1g-dev`, then `cargo build --release` with Rust from [rustup.rs](https://rustup.rs). `off` lasts through a restart of virtax, until `on` or another `./install.sh`. Machines keep running and connections stay open while it is installed. Replies pause until what is already on its way is in the pool.
 
 ```text
 TAP              WAITING    OLDEST    WAITED      MEAN   LONGEST  DROPPED  WAITS FOR

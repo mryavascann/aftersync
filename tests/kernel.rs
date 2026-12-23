@@ -8,7 +8,7 @@ use std::net::UdpSocket;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use aftersync::keep::{IDLE, Keeper, Places};
@@ -1928,6 +1928,60 @@ fn status_names_a_machine_without_a_gate() {
     assert!(line.is_some_and(|line| line.contains("no gate")), "{status}");
 }
 
+/// Whoever has read "on" looks at the gates next.
+#[test]
+#[ignore = "needs root"]
+fn on_ends_when_every_machine_has_its_gate() {
+    let lab = Lab::new();
+    let machine = Machine::new(1);
+    let home = lab.storage.0.parent().unwrap().join("home");
+    let (unit, reload) = (Path::new("/run/systemd/system/aftersync.service"), ["daemon-reload"]);
+    let systemctl = |arguments: &[&str]| assert!(Command::new("systemctl").args(arguments).status().unwrap().success());
+    std::fs::write(unit, "[Service]\nExecStart=/bin/sleep 60\n").unwrap();
+    systemctl(&reload);
+    let mut on = Command::new(env!("CARGO_BIN_EXE_aftersync"))
+        .args([
+            "--pins",
+            &pins().display().to_string(),
+            "--taps",
+            "astest",
+            "--home",
+            &home.display().to_string(),
+            "on",
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    let early = on.try_wait().unwrap();
+    lab.kernel().know("lyr_a", None).unwrap();
+    lab.kernel().gate(&machine.name).unwrap();
+    lab.kernel().scope(&machine.name, &["lyr_a".to_owned()]).unwrap();
+    let on = on.wait_with_output().unwrap();
+    systemctl(&["stop", "aftersync.service"]);
+    std::fs::remove_file(unit).unwrap();
+    systemctl(&reload);
+    assert!(early.is_none(), "it ended before the gate stood");
+    let said = text(&on.stdout);
+    assert!(on.status.success() && said.contains(&machine.name) && !said.contains("no gate"), "{said}");
+}
+
+/// The program makes the kernel side in a moment, and whoever looks then is not told of another build.
+#[test]
+#[ignore = "needs root"]
+fn status_waits_for_what_is_being_made() {
+    let lab = Lab::new();
+    let machine = lab.gated(1, &["lyr_a"]);
+    let mut whole = std::fs::read_dir(pins()).unwrap().map(|entry| entry.unwrap().path());
+    let whole = whole.find(|path| path.display().to_string().contains("/build-")).unwrap();
+    std::fs::remove_dir(&whole).unwrap();
+    let status = std::thread::spawn(|| aftersync(&["status"]));
+    std::thread::sleep(Duration::from_millis(400));
+    std::fs::create_dir(&whole).unwrap();
+    let status = status.join().unwrap();
+    assert!(status.status.success() && text(&status.stdout).contains(&machine.name), "{status:?}");
+}
+
 /// The note says that all is on this server's disk. Believed after a power cut, it would have a short copy opened.
 #[test]
 #[ignore = "needs root"]
@@ -1966,7 +2020,9 @@ fn the_installer_does_only_what_it_was_asked() {
     let install = |word: &str| Command::new("bash").args(["install.sh", word]).output().unwrap();
     let help = install("--help");
     assert!(help.status.success() && text(&help.stdout).contains("install.sh remove"), "{help:?}");
-    let unknown = install("uninstall");
-    assert_eq!(unknown.status.code(), Some(2), "{unknown:?}");
-    assert!(text(&unknown.stderr).contains("install.sh remove"), "{unknown:?}");
+    for unknown in [install("uninstall"), Command::new("bash").args(["install.sh", "remove", "now"]).output().unwrap()]
+    {
+        assert_eq!(unknown.status.code(), Some(2), "{unknown:?}");
+        assert!(text(&unknown.stderr).contains("install.sh remove"), "{unknown:?}");
+    }
 }

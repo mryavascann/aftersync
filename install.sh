@@ -7,7 +7,7 @@ sudo ./install.sh            puts aftersync on this server: the program built in
 sudo ./install.sh remove     takes all of it away again; machines and their disks are not touched
 END
 }
-case ${1:-} in
+case $* in
   "" | remove) ;;
   -h | --help | help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
@@ -51,13 +51,5 @@ install -m 644 "$here/install/aftersync.service" "$here/install/aftersync-mend.s
 systemctl daemon-reload
 systemctl enable --quiet aftersync-mend.service aftersync.service
 systemctl start aftersync-mend.service
-rm -f /var/lib/aftersync/off
-systemctl restart aftersync.service
-# Until every machine that runs has its gate, the gate knows what is under it, and what was said before is in the pool.
-for _ in $(seq 100); do
-  now=$("$BIN" status) taps=$(ls /sys/class/net | grep -c '^virtax-x' || true)
-  [ "$(grep -c '^virtax-x' <<<"$now" || true)" -lt "$taps" ] || grep -qE 'not told yet|being made|no gate|no disk is known|before the gates stood' <<<"$now" || break
-  sleep .1
-done
-printf '%s\n' "$now"
-say "aftersync is on: every reply waits until what its machine wrote before it is in the pool"
+# Returns once every machine that runs has its gate, and what was said before is in the pool.
+"$BIN" on

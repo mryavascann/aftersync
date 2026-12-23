@@ -11,6 +11,7 @@ fn main() {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::path::PathBuf;
+    use std::time::{Duration, Instant};
 
     use aftersync::check;
     use aftersync::keep::{self, Keeper, Places};
@@ -86,27 +87,7 @@ mod linux {
                 println!("this virtax fits. {}", check::check(&places).context("this virtax does not fit")?);
                 Ok(())
             }
-            Command::Status => {
-                let Some(kernel) = Kernel::standing(&flags.pins)? else {
-                    println!("{OFF}");
-                    return Ok(());
-                };
-                status(&kernel, &flags.taps)?;
-                if flags.home.exists() && Home::new(&flags.home)?.is_loose() {
-                    println!(
-                        "not all that was written before the gates stood is in the pool yet: until it is, replies that are \
-                         out already are as safe as without aftersync"
-                    );
-                    for layer in kernel.layers()?.iter().filter(|layer| layer.written > layer.durable) {
-                        println!(
-                            "  on its way: {}, {} KiB",
-                            layer.name,
-                            (layer.written - layer.durable).div_ceil(1024)
-                        );
-                    }
-                }
-                Ok(())
-            }
+            Command::Status => show(&flags),
             Command::Off => {
                 // It would put them back.
                 let _ = std::process::Command::new("systemctl").args(["stop", "aftersync.service"]).output();
@@ -126,7 +107,12 @@ mod linux {
                 let started =
                     std::process::Command::new("systemctl").args(["restart", "aftersync.service"]).status()?;
                 ensure!(started.success(), "systemd did not start aftersync.service");
-                println!("on: `aftersync status` shows the gates");
+                let began = Instant::now();
+                while !stand(&flags).unwrap_or(false) && began.elapsed() < STANDS {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                show(&flags)?;
+                println!("aftersync is on: every reply waits until what its machine wrote before it is in the pool");
                 Ok(())
             }
             Command::Mend => {
@@ -147,6 +133,58 @@ mod linux {
     }
 
     const OFF: &str = "off: replies leave at once. `aftersync on` puts the gates back";
+
+    /// After this long `on` shows what stands and what is still to come: a pool that does not answer takes its time.
+    const STANDS: Duration = Duration::from_secs(10);
+    /// In less the kernel side is made.
+    const MADE: Duration = Duration::from_secs(2);
+
+    /// Whether every machine that runs has its gate, every gate knows what is under it, and all is in the pool that was
+    /// written before.
+    fn stand(flags: &Flags) -> anyhow::Result<bool> {
+        let Some(kernel) = Kernel::standing(&flags.pins)? else { return Ok(false) };
+        let knows =
+            |names: &Option<Vec<String>>| names.as_ref().is_some_and(|names| !names.iter().any(|n| n == UNNOTED));
+        Ok(keep::taps(&flags.taps)?.values().all(|at| kernel.is_gated(*at))
+            && kernel.gates()?.iter().all(|gate| knows(&gate.layers))
+            && kernel.look()?.strangers == 0
+            && !Home::new(&flags.home)?.is_loose())
+    }
+
+    /// The gates as they are. While the kernel side is being made it is looked at again.
+    fn standing(flags: &Flags) -> anyhow::Result<Option<Kernel>> {
+        let began = Instant::now();
+        loop {
+            let found = Kernel::standing(&flags.pins);
+            let made = match &found {
+                Ok(Some(_)) => true,
+                Ok(None) => !matches!(state("aftersync.service").as_str(), "active" | "activating" | "reloading"),
+                Err(_) => false,
+            };
+            if made || began.elapsed() > MADE {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn show(flags: &Flags) -> anyhow::Result<()> {
+        let Some(kernel) = standing(flags)? else {
+            println!("{OFF}");
+            return Ok(());
+        };
+        status(&kernel, &flags.taps)?;
+        if flags.home.exists() && Home::new(&flags.home)?.is_loose() {
+            println!(
+                "not all that was written before the gates stood is in the pool yet: until it is, replies that are out \
+                 already are as safe as without aftersync"
+            );
+            for layer in kernel.layers()?.iter().filter(|layer| layer.written > layer.durable) {
+                println!("  on its way: {}, {} KiB", layer.name, (layer.written - layer.durable).div_ceil(1024));
+            }
+        }
+        Ok(())
+    }
 
     /// How systemd says a unit does; empty when there is nobody to ask.
     fn state(unit: &str) -> String {
