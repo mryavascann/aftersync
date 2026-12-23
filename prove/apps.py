@@ -1,7 +1,8 @@
 """Programs people run, as they come, in a machine each: how long an upload to Nextcloud and a new issue in Gitea take, and
 whether what they said is stored is there after the server died.
 
-apps.py OUT [WORKER | cuts]: with `cuts` only the second is asked. WORKER is virtax's worker with the change flush-waits.py makes, to compare with: there every flush waits
+apps.py OUT [WORKER | cuts]: with `cuts` only the second is asked, of eight clients of Gitea at once; and of Nextcloud whether
+its files are there when nothing but the machine died, for it does not have what it stores synced. WORKER is virtax's worker with the change flush-waits.py makes, to compare with: there every flush waits
 for the pool."""
 import json, os, statistics as st, subprocess, sys, time, traceback
 
@@ -57,11 +58,18 @@ def wear(which):
     for app in APPS: until(lambda: ask(app, "/tmp/first.tsv", 10_000 + int(time.time()) % 100_000, 1))
 
 
-def cut(app, on):
-    """The server and its disk go while files are being stored."""
-    ours = Ours(on); path = f"/tmp/cut-{app}-{int(on)}.tsv"; p = subprocess.Popen([*OUTSIDE, app, HOST, PORT[app], path, str(NEXT[app]), "0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    time.sleep(12); full = pool_said(); die("gone", ours); p.kill(); NEXT[app] += 5000; come_back("gone", ours)
-    r = json.loads(until(lambda: ask(app, path, "check"))); return dict(told=r["told"], gone=len(r["gone"]), which=r["gone"][:12], pool=full)
+def cut(app, on, k, clients=1, kind="gone"):
+    """The server and its disk go while things are being stored. machine: the machine dies, and all it wrote is there."""
+    ours = Ours(on); paths = [f"/tmp/cut-{app}-{int(on)}-{k}-{i}.tsv" for i in range(clients)]
+    asking = [subprocess.Popen([*OUTSIDE, app, HOST, PORT[app], path, str(NEXT[app] + 1000 * i), "0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for i, path in enumerate(paths)]
+    time.sleep(12 + k * .37); full = pool_said()
+    if kind == "gone": die(kind, ours)
+    else: kill_all()
+    for p in asking: p.kill()
+    NEXT[app] += 1000 * clients
+    if kind == "gone": come_back(kind, ours)
+    else: host(f"systemctl start {UNITS}")
+    rs = [json.loads(until(lambda: ask(app, path, "check"))) for path in paths]; return dict(told=sum(r["told"] for r in rs), gone=sum(len(r["gone"]) for r in rs), pool=full)
 
 
 try:
@@ -80,10 +88,14 @@ try:
         for turn in (1, 2):
             for app in APPS: rec(f"{app}, every flush waits, {turn}", times(app))
         wear("/tmp/worker-plain")
-    for on in (True, False):     # in this order: after the second a program may not come up again
-        for app in APPS:
-            try: rec(f"{app}, the server and its disk gone, {'with aftersync' if on else 'plain virtax'}", cut(app, on))
-            except RuntimeError as e: rec(f"{app}, the server and its disk gone, {'with aftersync' if on else 'plain virtax'}", dict(does_not_come_back=str(e)[-160:], logs=host(f"timeout 8 vx machine logs {M[app]} 2>&1 | tail -12 | cut -c1-300")))
+    if CUTS:
+        rec("nextcloud, only the machine died, plain virtax", cut("nextcloud", False, 0, kind="machine"))
+        print(ex(M["nextcloud"], "sh", "-c", "cd /var/www/html/data/lab/files && ls -ls | tail -8"))
+        for on in (True, False):     # in this order: after the second it may not come up again
+            for k in range(3):
+                name = f"gitea, eight clients, the server and its disk gone, {'with aftersync' if on else 'plain virtax'}, {k + 1}"
+                try: rec(name, cut("gitea", on, k, 8))
+                except RuntimeError as e: rec(name, dict(does_not_come_back=str(e)[-160:], logs=host(f"timeout 8 vx machine logs {M['gitea']} 2>&1 | tail -12 | cut -c1-300"))); break
 except Exception as e:
     traceback.print_exc(); rec("FAILED", repr(e)[:1500]); print(host(f"{OURS} status; tail -n 30 /tmp/aftersync.log; vx machine list; " + "; ".join(f"timeout 5 vx machine logs {m} | tail -25" for m in M.values())))
 save(OUT)

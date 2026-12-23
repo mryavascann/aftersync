@@ -47,6 +47,11 @@ fn log(at: &Path) -> anyhow::Result<()> {
         }
     }
     ensure!(files > 0, "there is no file of a log in it");
+    if let Ok(record) = std::fs::read(at.join("layer"))
+        && files::begins(&record).is_none()
+    {
+        bail!("`layer` does not say in a way we know where this server's own part of the log begins");
+    }
     if let Ok(mark) = std::fs::read(at.join("pushed"))
         && files::through(&mark).is_none()
     {

@@ -244,7 +244,8 @@ impl Keeper {
         Ok(if let Some(since) = self.held_up {
             // Late by an eighth of what it has waited already, at most.
             (since.elapsed() / 8).clamp(NOW, SOON)
-        } else if open {
+        } else if open || (self.listed.is_some() && !self.running.is_empty()) {
+            // The second: the first list is here, and the machines that ran before us can have their gates now.
             SOON
         } else if self.listing.is_some() || !self.wrong.is_empty() {
             // The answer to a listing wakes us.
@@ -336,8 +337,8 @@ impl Keeper {
                         left.div_ceil(1024)
                     );
                 }
-            } else if gate.waiting == 0 && self.stuck.remove(&gate.tap) {
-                eprintln!("{}: nothing of what it says waits any more", gate.tap);
+            } else if gate.oldest < IDLE && self.stuck.remove(&gate.tap) {
+                eprintln!("{}: what it says leaves again", gate.tap);
             }
         }
         Ok(())

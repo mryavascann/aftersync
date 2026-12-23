@@ -43,10 +43,14 @@ try:
     if FAR: print(host(f"bash prove/far.sh {FAR}"))
     if FAR:
         reached(); path = "/tmp/stall.tsv"; clients = load(path); time.sleep(2); host("bash prove/far.sh 14000 & sleep 32"); print(host(f"{OURS} status")); host(f"bash prove/far.sh {FAR}", timeout=100); time.sleep(8); stop(clients)
-        rec("the pool did not answer for a while", dict(said=[l for l in said(40).splitlines() if "waited" in l or "any more" in l][-4:], gone=after(path)["gone"])); q("truncate t")
+        rec("the pool did not answer for a while", dict(said=[l for l in said(40).splitlines() if "waited" in l or "leaves again" in l][-4:], gone=after(path)["gone"])); q("truncate t")
     for on, name in ((True, "with aftersync"), (False, "plain virtax")):
         rs = [round_(on, k) for k in range(3 if on else 2)]
         for what in ("told", "gone", "sound"): rec(f"two disks, the server and its disk gone, {name}: {what}", [r[what] for r in rs])
+        if on:     # a third disk, that has something in it and is not written any more, does not keep the machine from being heard
+            idle = vx("disk", "create", "1G", "--name", "idle")["id"]; vx("disk", "wait", idle, js=False); vx("machine", "plug", M, "block", "idle", idle)
+            ex(M, "sh", "-c", "for d in /dev/vd?; do grep -q \"^$d \" /proc/mounts || last=$d; done; dd if=/dev/urandom of=$last bs=1M count=32 conv=fsync")
+            r = round_(True, 9); time.sleep(5); rec("with a disk nobody writes to, the server and its disk gone, with aftersync", dict(told=r["told"], gone=r["gone"], a_client_is_answered_after_s=reached())); print(host(f"{OURS} status"))
 except Exception as e:
     traceback.print_exc(); rec("FAILED", repr(e)[:1500]); print(said(30), host(f"{OURS} status; vx machine list; systemctl --no-pager --plain list-units 'virtax*' 'aftersync*'; journalctl -u virtax-storage -u virtax-worker -u virtax-control -p warning -n 30 --no-pager -o cat | cut -c1-400"))
 save(OUT)
