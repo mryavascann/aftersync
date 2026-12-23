@@ -777,9 +777,8 @@ fn a_machine_with_more_layers_than_a_gate_can_watch_stops_nobody_else() {
         lab.storage.push(name, 8192);
     }
     records.list(&[("dsk_a", &chain(69)), ("dsk_b", &[("lyr_b", "live", "-")])]);
-    std::thread::sleep(Duration::from_millis(1100));
-    look(&mut keeper);
-    assert_eq!(machine.heard(SOON), [1]);
+    let heard = until(&mut keeper, "it speaks", || machine.heard(Duration::from_millis(5)).first().copied());
+    assert_eq!(heard, 1);
     lab.kernel = Some(keeper.into_kernel());
 }
 
@@ -1648,6 +1647,12 @@ fn is_looked_for_closely(own: u64) {
         std::fs::create_dir(lab.storage.0.join("lyr_c")).unwrap();
         std::fs::write(lab.storage.0.join("lyr_c/layer"), record).unwrap();
         std::fs::write(lab.storage.0.join("lyr_c/0"), "read back from the pool").unwrap();
+        // As it is noted after a power cut, and aftersync begins after that.
+        lab.kernel = Some(keeper.into_kernel());
+        let layers = ["lyr_a", "lyr_c"].map(|name| (name.to_owned(), Here::Open)).into();
+        let home = Home::new(&records.home.join("home")).unwrap();
+        home.keep(&State { boot: aftersync::mend::boot().unwrap(), layers }).unwrap();
+        keeper = records.keeper(&mut lab);
     }
     lab.storage.write("lyr_c", (64 << 20) + 16384);
     look(&mut keeper);
