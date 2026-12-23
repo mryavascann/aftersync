@@ -62,7 +62,9 @@ def in_order():
     must(f"systemctl stop aftersync {UNITS}"); must("systemctl stop aftersync-mend"); noted = os.path.exists(f"{HOME}/closed")
     other_boot(); forget()
     must(f"systemctl start {UNITS} aftersync"); [vx("machine", "start", m, "--wait") for m in (M, NEIGHBOUR)]
-    return dict(noted=noted, said=host("journalctl -u aftersync-mend -n 3 --no-pager -o cat"))
+    said = host("journalctl -u aftersync-mend -n 3 --no-pager -o cat")
+    if not noted or "shut down in order" not in said: raise RuntimeError(f"it takes a shutdown for a death: {noted}, {said}")
+    return said
 
 
 _, NEIGHBOUR = machine("neighbour"); DOOR = prepare(NEIGHBOUR)

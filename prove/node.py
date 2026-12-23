@@ -66,10 +66,11 @@ class Ours:
 
 def other_boot():
     """What aftersync noted is from the boot before: the kernel here never went down. When it was noted stays as it was."""
-    path = f"{HOME}/open.json"
+    path, closed = f"{HOME}/open.json", f"{HOME}/closed"
     if not os.path.exists(path): return
-    at, state = os.stat(path), json.load(open(path))
-    state["boot"] = f"a boot that ended {time.time_ns()}"
+    at, state = os.stat(path), json.load(open(path)); before, state["boot"] = state["boot"], f"a boot that ended {time.time_ns()}"
+    if os.path.exists(closed) and open(closed).read() == before:
+        with open(closed, "w") as f: f.write(state["boot"])
     with open(path, "w") as f: json.dump(state, f)
     os.utime(path, ns=(at.st_atime_ns, at.st_mtime_ns))
 
