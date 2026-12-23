@@ -1673,13 +1673,14 @@ fn a_disk_that_no_list_ever_has_is_not_asked_for_without_end() {
 }
 
 /// A copy is made while a list is on its way that was asked for before: the machine stands still until its new layer is met.
+/// Another one's disk is in no list, and nothing is gained by asking often for that.
 #[test]
 #[ignore = "needs root"]
 fn a_layer_that_the_list_under_way_does_not_have_is_asked_for_at_once() {
     let mut lab = Lab::new();
-    let (records, machine) = (Records::new(&lab), Machine::new(1));
+    let (records, machine, other) = (Records::new(&lab), Machine::new(1), Machine::new(2));
     records.list(&[("dsk_a", &[("lyr_a", "live", "-")])]);
-    records.held(&[(&machine, &["dsk_a"])]);
+    records.held(&[(&machine, &["dsk_a"]), (&other, &["dsk_never"])]);
     drop(lab.kernel.take());
     let mut program = records.program("0.3");
     let asked = || std::fs::read_to_string(records.home.join("asked")).unwrap_or_default().lines().count();
@@ -1691,7 +1692,6 @@ fn a_layer_that_the_list_under_way_does_not_have_is_asked_for_at_once() {
         }
     };
     asks(1);
-    // The first one is long there, and so nothing waits for one. Nor does the new card wake anybody any more.
     std::thread::sleep(Duration::from_secs(4));
     let before = asked();
     let first = push(&lab.storage.0, "lyr_x", "virtax-orders");

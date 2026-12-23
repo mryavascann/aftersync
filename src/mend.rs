@@ -470,21 +470,19 @@ mod tests {
 
     #[test]
     fn notes_that_cannot_be_written_do_not_keep_the_storage_server_from_starting() {
-        use std::os::unix::fs::PermissionsExt;
         let server = Server::new("full", &LAYERS);
         server.home.loosen().unwrap();
-        let may = |mode| std::fs::set_permissions(&server.home.0, std::fs::Permissions::from_mode(mode)).unwrap();
-        may(0o555);
-        let mended = server.home.mend(&server.layers, "two", false);
-        let again = server.home.loosen();
-        may(0o755);
-        assert_eq!(mended.unwrap(), Mended::Nothing(LOOSE));
-        again.expect("it is noted already");
+        std::fs::create_dir(server.home.0.join("open.json.new")).unwrap();
+        assert_eq!(server.home.mend(&server.layers, "two", false).unwrap(), Mended::Nothing(LOOSE));
         server.home.tighten().unwrap();
-        may(0o555);
-        let mended = server.home.mend(&server.layers, "two", false);
-        may(0o755);
-        assert!(mended.is_err(), "what is set aside has to be noted, or it is not done");
+        server
+            .home
+            .mend(&server.layers, "two", false)
+            .expect_err("what is set aside has to be noted, or it is not done");
+        std::fs::remove_dir(server.home.0.join("open.json.new")).unwrap();
+        server.home.mend(&server.layers, "two", false).unwrap();
+        assert_eq!(server.here(), ["lyr_frozen"]);
+        assert_eq!(server.home.state().unwrap().unwrap().boot, "two");
     }
 
     /// The units were switched off as the server went down and came up, and are there again now.
