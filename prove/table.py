@@ -2,7 +2,7 @@
 import json, re, sys
 
 SIDES, found = "(plain virtax|with aftersync)", {}
-HOW = dict(gone="with its machines' disks", power="the power goes", copy="the power goes, after a copy", quiet="the power goes, all was in the pool", alone="with its disks, our program dead", stuck="the power goes, the pool was silent", off="the power goes, ours switched off")
+HOW = dict(gone="disk lost", power="power cut", copy="power cut after a copy", quiet="power cut, the pool had all", alone="disk lost, our program dead", stuck="power cut, the pool was silent", off="power cut, ours switched off")
 for path in sys.argv[1:]:
     with open(path) as f: results = json.load(f)
     for name, value in results.items():
@@ -10,7 +10,7 @@ for path in sys.argv[1:]:
             found.setdefault((HOW.get(m[1], m[1]), m[2]), {})[m[3]] = value
         elif m := re.fullmatch(rf"(\w+), {SIDES}, (\d+) ms after the new layer began", name):
             found.setdefault((f"{HOW.get(m[1], m[1])}, {m[3]} ms", m[2]), {})["order"] = [r["later_without_earlier"] for r in value if r["counts"]]
-print(f"{'the server dies':<38}{'':<18}{'rows told':>12}{'of them gone':>14}  table and index whole")
+print(f"{'the server dies':<38}{'':<18}{'rows told':>12}{'of them gone':>14}  index fits table")
 for (kind, side), v in found.items():
     if "told" in v: print(f"{kind:<38}{side:<18}{sum(v['told']):>12,}{sum(v['told and gone']):>14,}  {', '.join(sorted(set(map(str, v['the table and its index are whole']))))}")
 if any("order" in v for v in found.values()):
