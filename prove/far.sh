@@ -7,6 +7,7 @@ if [ "$1" = make ]; then
   echo "0 $(blockdev --getsz "$loop") delay $loop 0 0" | dmsetup create far; mkdir -p /var/lib/virtax-pool; mount /dev/mapper/far /var/lib/virtax-pool; dmsetup table far
 else
   loop=$(dmsetup table far | awk '{print $4}'); dmsetup suspend far; echo "0 $(blockdev --getsz /dev/mapper/far) delay $loop 0 $1" | dmsetup reload far; dmsetup resume far; dmsetup table far
+  [ "$1" -lt 1000 ] || exit 0
   python3 - <<'PY'
 import os, time
 f = os.open("/var/lib/virtax-pool/.probe", os.O_RDWR | os.O_CREAT | os.O_DSYNC); os.write(f, b"x" * 4096); t = time.monotonic()

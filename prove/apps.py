@@ -1,14 +1,15 @@
 """Programs people run, as they come, in a machine each: how long an upload to Nextcloud and a new issue in Gitea take, and
 whether what they said is stored is there after the server died.
 
-apps.py OUT [WORKER]: WORKER is virtax's worker with the change flush-waits.py makes, to compare with: there every flush waits
+apps.py OUT [WORKER | cuts]: with `cuts` only the second is asked. WORKER is virtax's worker with the change flush-waits.py makes, to compare with: there every flush waits
 for the pool."""
 import json, os, statistics as st, subprocess, sys, time, traceback
 
 from node import *
 from vx import RES, boot, ex, rec, save, vx
 
-OUT, WAITS = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None
+OUT, CUTS = sys.argv[1], "cuts" in sys.argv
+WAITS = sys.argv[2] if len(sys.argv) > 2 and not CUTS else None
 FAR, HOST, BIN = os.environ.get("FAR"), os.environ["VIRTAX_API"], "/usr/local/bin/virtax-worker"
 OUTSIDE = ["ip", "netns", "exec", "clients", sys.executable, "prove/ask.py"]
 APPS = {"nextcloud": ("docker.io/library/nextcloud:latest", 80, "1G", ["SQLITE_DATABASE=nc", "NEXTCLOUD_ADMIN_USER=lab", "NEXTCLOUD_ADMIN_PASSWORD=lab-only-1", f"NEXTCLOUD_TRUSTED_DOMAINS={HOST}"]),
@@ -68,7 +69,8 @@ try:
     for app in APPS: first(app)
     print("both are set up"); time.sleep(10)
     if FAR: print(host(f"bash prove/far.sh {FAR}"))
-    for turn in (1, 2):
+    trim()
+    for turn in () if CUTS else (1, 2):
         for app in APPS: rec(f"{app}, plain virtax, {turn}", times(app))
         ours = Ours(True)
         for app in APPS: rec(f"{app}, with aftersync, {turn}", times(app))

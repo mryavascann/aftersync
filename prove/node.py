@@ -75,7 +75,12 @@ def come_back(kind, ours):
     if kind == "gone": host(f"rm -rf {LAYERS}/*")
     else: host(f"for i in 1 2 3 4 5 6 7 8; do umount {KEEP} && break; fuser -km {KEEP}; sleep .5; done; mount {SOURCE} {KEEP}")
     mended = ours.mend() if ours.on else ""
-    host(f"systemctl start {UNITS}"); return mended
+    host(f"systemctl start {UNITS}"); trim(); return mended
+
+
+def trim():
+    """The node's file system is a sparse file here: what was removed in it gives its room back, or this server's disk fills."""
+    print(host(f"fstrim {KEEP}; df -h --output=avail / | tail -1"), "free on this server", flush=True)
 
 
 def storage_said(what, last=5):
