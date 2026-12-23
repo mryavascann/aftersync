@@ -94,10 +94,10 @@ Here a program writes numbered 64 KiB records and flushes each before the next. 
 | Disk lost 100 ms after a copy | 10 ms away | 78 and 120 | 0 and 0 |
 | Power cut 100 ms after a copy | 10 ms away | 0 and 0 | 0 and 0 |
 
-The same with the pool beside the server (`order-near`) did not finish: with aftersync on, a machine did not start again after a power cut.
+A like experiment with the pool beside the server (`order-near`) did not finish: after a power cut with aftersync on, the machine was running, but for 90 s `sh` was not found in it.
 <!-- /order -->
 
-**A local copy that is shorter than the pool's.** After a power cut, virtax opens the copy of a layer on the server's own disk. Only for the layer still being written does it look first whether the pool has a later 64 MiB file. While it runs, it syncs that copy only before a checkpoint, as a rule once in 64 MiB of writes, and no more once a disk copy or a capture has frozen the layer. So the copy may end earlier than the pool's, and a server can lose rows that were already safe in the pool. Before the storage server starts, `aftersync mend` sets such a copy aside, and virtax reads the layer from the pool. The copy is kept for a day.
+**A local copy that is shorter than the pool's.** After a power cut, virtax opens the copy of a layer on the server's own disk. Unless the pool has the whole layer, it looks first whether the pool has a later 64 MiB file of it, but not how far the pool's last file goes. While it runs, it syncs that copy only before a checkpoint, as a rule once in 64 MiB of writes, and no more once a disk copy or a capture has frozen the layer. So the copy may end earlier than the pool's, and a server can lose rows that were already safe in the pool. Before the storage server starts, `aftersync mend` sets such a copy aside, and virtax reads the layer from the pool. The copy is kept for a day.
 
 Holding replies does not help against that: the rows are in the pool, and virtax does not see that its own copy is shorter. Setting copies aside does not help when the pool is behind. It takes both. Here the pool is 10 ms away, and every cell adds up two deaths:
 

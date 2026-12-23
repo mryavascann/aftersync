@@ -113,7 +113,7 @@ def parts():
     return table([(DEATHS[kind], *[f"**{sum(cell[kind, side, 'gone']):,}** of {sum(cell[kind, side, 'told']):,}" for side in sides]) for kind in ("silent", "copy") if (kind, PLAIN, "told") in cell])
 
 
-UNFINISHED = {"order-near": "The same with the pool beside the server (`order-near`) did not finish: with aftersync on, a machine did not start again after a power cut."}
+UNFINISHED = {"order-near": "A like experiment with the pool beside the server (`order-near`) did not finish: after a power cut with aftersync on, the machine was running, but for 90 s `sh` was not found in it."}
 
 
 def unfinished():
