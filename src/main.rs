@@ -140,7 +140,10 @@ mod linux {
         }
         let look = kernel.look()?;
         if look.strangers > 0 {
-            println!("{} layers are written that no disk is known to have: every machine waits", look.strangers);
+            println!(
+                "{} layers are written that no disk is known to have: every machine waits for them",
+                look.strangers
+            );
         }
         if look.blind > 0 {
             println!(

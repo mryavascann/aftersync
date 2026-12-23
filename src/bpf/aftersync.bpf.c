@@ -21,7 +21,9 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
 #define WRITE_ONCE(x, value) (*(volatile typeof(x) *)&(x) = (value))
 
 #define NAME 64				/* a layer's directory, as the storage server spells it */
-#define LAYERS 16			/* unsettled layers under one machine */
+#define LAYERS 64			/* layers under one machine that are not whole in the pool */
+#define SLOTS 16			/* layers nobody has told us of */
+#define CROWD (SLOTS + 1)
 #define MARKS 32			/* must be a power of two */
 #define SEGMENT (64ULL << 20)
 #define BLOCK 4096
@@ -46,9 +48,16 @@ struct layer {
 	__u64 settled;			/* every write up to this epoch is in the pool */
 	__u32 first, marks;
 	struct mark mark[MARKS];
+	__u32 place, pad;		/* of one nobody has told us of: its slot, counted from 1, or CROWD */
 };
 
+/* With more layers than there is room for, `layers` says how many there are, and nothing leaves. */
 struct scope { __u32 layers; __u32 pad; char layer[LAYERS][NAME]; };
+
+/* A layer nobody has told us of may be under any machine: until someone does, it is under every one. */
+struct slot { __u32 taken; __u32 pad; char layer[NAME]; };
+#define WRITING 1
+#define TAKEN 2
 
 struct frame {
 	struct sk_buff __kptr *skb;
@@ -74,6 +83,7 @@ struct host {
 	__u32 strangers;		/* layers written that nobody has told us whose they are */
 	__u64 epoch;
 	__u64 blind;			/* times the pool had more than we saw written */
+	__u32 crowd, pad;		/* strangers that no slot was free for: with any, nothing leaves */
 };
 
 struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(max_entries, 1); __type(key, __u32); __type(value, struct host); } hosts SEC(".maps");
@@ -84,6 +94,7 @@ struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(max_entries, 1); __type(key, _
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 4096); __type(key, __u32); __type(value, struct scope); } scopes SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 4096); __type(key, __u32); __type(value, __u32); } sides SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 4096); __type(key, __u32); __type(value, struct gate); } gates SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(max_entries, SLOTS); __type(key, __u32); __type(value, struct slot); } slots SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 1 << 16); } events SEC(".maps");
 
 extern void *bpf_obj_new_impl(__u64 local_type_id, void *meta) __ksym;
@@ -173,14 +184,58 @@ static __always_inline bool begin(const char *name)
 	return blank && !bpf_map_update_elem(&layers, name, blank, BPF_NOEXIST);
 }
 
-/* A layer nobody has told us of: until someone does, it may be under any machine. */
+static __always_inline __u32 take_slot(const char *name)
+{
+	struct slot *slot;
+	__u32 i, at;
+
+	for (i = 0; i < SLOTS; i++) {
+		at = i;
+		slot = bpf_map_lookup_elem(&slots, &at);
+		if (slot && !READ_ONCE(slot->taken) && !__sync_val_compare_and_swap(&slot->taken, 0, WRITING)) {
+			__builtin_memcpy(slot->layer, name, NAME);
+			__sync_fetch_and_add(&slot->taken, TAKEN - WRITING);
+			return i + 1;
+		}
+	}
+	return CROWD;
+}
+
+static __always_inline void leave_slot(struct host *h, __u32 place)
+{
+	__u32 at = place - 1;
+	struct slot *slot = bpf_map_lookup_elem(&slots, &at);
+
+	if (slot)
+		__sync_lock_test_and_set(&slot->taken, 0);
+	else
+		__sync_fetch_and_sub(&h->crowd, 1);
+	__sync_fetch_and_sub(&h->strangers, 1);
+}
+
+/* A layer nobody has told us of. Its slot is taken before it is there: whoever looks in between waits. */
 static __always_inline struct layer *stranger(struct host *h, const char *name)
 {
+	struct layer *l;
+	__u32 place;
+
+	__sync_fetch_and_add(&h->strangers, 1);
+	place = take_slot(name);
+	if (place == CROWD)
+		__sync_fetch_and_add(&h->crowd, 1);
 	if (begin(name)) {
-		__sync_fetch_and_add(&h->strangers, 1);
 		bpf_ringbuf_output(&events, (void *)name, NAME, 0);
+		l = bpf_map_lookup_elem(&layers, name);
+		if (l)
+			WRITE_ONCE(l->place, place);
+		return l;
 	}
-	return bpf_map_lookup_elem(&layers, name);
+	/* Another thread was first; or there is no room for it, and what is written to it is not seen. */
+	leave_slot(h, place);
+	l = bpf_map_lookup_elem(&layers, name);
+	if (!l)
+		__sync_fetch_and_add(&h->blind, 1);
+	return l;
 }
 
 struct pushed { char magic[4]; __u32 version; __u64 tag, through; };
@@ -241,6 +296,7 @@ int BPF_PROG(wrote, struct file *file, const char *buf, size_t count, long long 
  * that a stranger is counted out exactly once. `written` and `durable` are what its files say, for what was written before
  * we could see it; 0 when we saw it from its first byte. */
 struct known { char layer[NAME]; __u64 written, durable; };
+#define AGAIN 2
 
 SEC("syscall")
 int know(struct known *asked)
@@ -259,6 +315,9 @@ int know(struct known *asked)
 	l = bpf_map_lookup_elem(&layers, name);
 	if (!l)
 		return -1;
+	/* It is being made at this moment. */
+	if (!ours && !READ_ONCE(l->known) && !READ_ONCE(l->place))
+		return AGAIN;
 	written = asked->written;
 	durable = asked->durable;
 	bpf_spin_lock(&l->lock);
@@ -279,29 +338,43 @@ int know(struct known *asked)
 	l->known = 1;
 	bpf_spin_unlock(&l->lock);
 	if (!before && !ours)
-		__sync_fetch_and_sub(&h->strangers, 1);
+		leave_slot(h, READ_ONCE(l->place));
 	return 0;
 }
 
 /* ---- What the machine says ---- */
 
+static __always_inline bool layer_settled(const char *name, __u64 epoch)
+{
+	struct layer *l = bpf_map_lookup_elem(&layers, name);
+
+	return l && (READ_ONCE(l->written) <= READ_ONCE(l->durable) || READ_ONCE(l->settled) >= epoch);
+}
+
 /* Whether all that was written under this machine up to `epoch` is in the pool. */
 static __always_inline bool settled(__u32 side, __u64 epoch)
 {
 	struct host *h = the_host();
-	struct scope *s = bpf_map_lookup_elem(&scopes, &side);
-	struct layer *l;
-	__u32 i;
+	__u32 i, at, taken;
+	struct scope *s;
+	struct slot *slot;
 
-	if (!h || !s || READ_ONCE(h->strangers))
+	if (!h || READ_ONCE(h->crowd))
 		return false;
-	for (i = 0; i < LAYERS && i < s->layers; i++) {
-		l = bpf_map_lookup_elem(&layers, s->layer[i]);
-		if (!l)
-			return false;
-		if (READ_ONCE(l->written) > READ_ONCE(l->durable) && READ_ONCE(l->settled) < epoch)
+	/* The slots before the scope: a layer gets into the scope first, and out of its slot then. */
+	for (i = 0; READ_ONCE(h->strangers) && i < SLOTS; i++) {
+		at = i;
+		slot = bpf_map_lookup_elem(&slots, &at);
+		taken = slot ? READ_ONCE(slot->taken) : 0;
+		if (taken == WRITING || (taken && !layer_settled(slot->layer, epoch)))
 			return false;
 	}
+	s = bpf_map_lookup_elem(&scopes, &side);
+	if (!s || s->layers > LAYERS)
+		return false;
+	for (i = 0; i < LAYERS && i < s->layers; i++)
+		if (!layer_settled(s->layer[i], epoch))
+			return false;
 	return true;
 }
 

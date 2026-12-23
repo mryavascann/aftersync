@@ -10,7 +10,7 @@ use crate::virtax::{Disks, Machines};
 
 /// What was looked at, or what does not fit.
 pub fn check(places: &Places) -> anyhow::Result<String> {
-    let (machines, disks) = (places.machines()?, places.listing(|| {})?);
+    let (machines, disks) = (places.machines()?, places.listing()?);
     fits(&machines, &disks, &places.layers)?;
     let live = disks.values().flatten().filter(|layer| layer.live).count();
     Ok(format!("{} machines, {} disks, {live} layers that are written", machines.len(), disks.len()))

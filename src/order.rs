@@ -7,7 +7,7 @@
 //!
 //! The storage server also waits here for a moment as it makes a layer, before any machine writes to it: until that machine's
 //! gate has been told of the layer. Otherwise the first write to it is one that nobody knows the machine of, and every machine
-//! waits until that is found out.
+//! waits for it until that is found out.
 //!
 //! Nothing else waits. When this program ends, however it ends, the kernel lets all that wait go on.
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +24,7 @@ use anyhow::{Context, bail, ensure};
 /// What the names of the storage server's threads that bring a layer to the pool begin with.
 const PUSH: &str = "virtax-push";
 
-/// How long the storage server may be kept from a new layer. Then it goes on, and all machines wait instead.
+/// How long the storage server may be kept from a new layer. Then it goes on, and all machines wait for the layer instead.
 const LONGEST: Duration = Duration::from_secs(1);
 
 static ONE: u64 = 1;
@@ -36,7 +36,7 @@ pub struct Order(Arc<Shared>);
 
 struct Shared {
     group: OwnedFd,
-    /// Rings when something begins to wait.
+    /// Rings when something begins to wait, and when we are to look again.
     bell: OwnedFd,
     layers: PathBuf,
     /// The thread that says what may go on. It looks into new layers itself.
@@ -90,6 +90,12 @@ impl Order {
     /// Readable when something has begun to wait, until it is read.
     pub fn bell(&self) -> i32 {
         self.0.bell.as_raw_fd()
+    }
+
+    /// Rings the bell, from wherever it is called.
+    pub fn ringer(&self) -> impl Fn() + Send + 'static {
+        let shared = Arc::clone(&self.0);
+        move || shared.ring()
     }
 
     /// The new layers the storage server is kept from.

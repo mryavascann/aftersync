@@ -4,6 +4,8 @@ Documentation=https://github.com/mryavascann/aftersync
 After=aftersync-mend.service
 Before=virtax-storage.service virtax-worker.service
 Wants=aftersync-mend.service
+# It is started again however often it ends, as virtax's own units are.
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify

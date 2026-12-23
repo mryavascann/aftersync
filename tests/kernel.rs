@@ -252,7 +252,7 @@ fn a_copy_waits_for_the_frozen_layer_it_stands_on() {
 
 #[test]
 #[ignore = "needs root"]
-fn a_layer_nobody_spoke_of_holds_every_machine_until_someone_does() {
+fn a_layer_nobody_spoke_of_is_under_every_machine_until_someone_does() {
     let lab = Lab::new();
     let machine = lab.gated(1, &["lyr_a"]);
     lab.storage.write("lyr_new", 8192);
@@ -389,17 +389,17 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
 
     machine.say(1);
     assert_eq!(machine.heard(SOON), [1], "nobody is at the gate yet");
-    assert!(keeper.pass().unwrap() < IDLE, "a tap whose machine is not recorded yet");
+    assert!(look(&mut keeper) < IDLE, "a tap whose machine is not recorded yet");
     machine.say(2);
     assert_eq!(machine.heard(SOON), [] as [u32; 0]);
     std::fs::write(home.join("held.json"), r#"{"mch_1": {"regions": [], "taps": ["astest1"], "volumes": ["dsk_a"]}}"#)
         .unwrap();
-    assert_eq!(keeper.pass().unwrap(), IDLE);
+    assert_eq!(look(&mut keeper), IDLE);
     assert_eq!(machine.heard(SOON), [2]);
 
     lab.storage.write("dsk_a%2e1", 8192);
     machine.say(3);
-    assert_eq!(keeper.pass().unwrap(), IDLE);
+    assert_eq!(look(&mut keeper), IDLE);
     assert_eq!(machine.heard(SOON), [] as [u32; 0]);
     lab.storage.push("dsk_a%2e1", 8192);
     assert_eq!(machine.heard(SOON), [3]);
@@ -408,9 +408,9 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
     lab.storage.write("dsk_a%2e1", 12288);
     lab.storage.write("lyr_next", 8192);
     machine.say(4);
-    assert!(keeper.pass().unwrap() < IDLE, "no record says whose the new layer is");
+    assert!(look(&mut keeper) < IDLE, "no record says whose the new layer is");
     write("dsk_a.1\tfrozen\tno\t1\nlyr_next\tlive\t-\t0\n");
-    assert_eq!(keeper.pass().unwrap(), IDLE);
+    assert_eq!(look(&mut keeper), IDLE);
     lab.storage.push("lyr_next", 8192);
     assert_eq!(machine.heard(SOON), [] as [u32; 0], "the frozen layer under it is not in the pool");
     lab.storage.push("dsk_a%2e1", 12288);
@@ -418,6 +418,7 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
 
     let state =
         || Home::new(&home.join("home")).unwrap().state().unwrap().unwrap().layers.into_iter().collect::<Vec<_>>();
+    let _next = push(&lab.storage.0, "lyr_next", "virtax-push-lyr_next");
     for _ in 0..100 {
         keeper.pass().unwrap();
         if state().iter().any(|(_, here)| *here == Here::Synced) {
@@ -433,14 +434,14 @@ fn the_keeper_finds_machines_disks_and_new_layers_by_itself() {
     let last = push(&lab.storage.0, "lyr_last", "virtax-push-lyr_last");
     assert!(last.recv_timeout(SOON).is_err());
     assert!(!lab.storage.0.join("lyr_last/0").exists(), "not written before the gate knows of it");
-    keeper.pass().unwrap();
+    look(&mut keeper);
     assert_eq!(keeper.kernel().gates().unwrap()[0].layers, Some(vec!["lyr_last".to_owned(), "lyr_next".to_owned()]));
     assert!(last.recv_timeout(SOON).is_err());
     assert_eq!(keeper.kernel().look().unwrap().strangers, 0, "nobody else had to wait");
-    keeper.pass().unwrap();
+    look(&mut keeper);
     assert!(last.recv_timeout(SOON).is_err(), "the layer under it is not in the pool");
     lab.storage.push("lyr_next", 16384);
-    keeper.pass().unwrap();
+    look(&mut keeper);
     assert_eq!(last.recv_timeout(SOON).unwrap(), b"written");
 
     // A disk is removed while its layer is made and brought to the pool: nobody waits for what is of no disk.
@@ -634,16 +635,17 @@ impl Records {
     }
 }
 
-/// Has the keeper look until nothing is under way any more, or for as long as a push waits.
+/// Has the keeper look until nothing is under way any more, or for a while.
 fn look(keeper: &mut Keeper) -> Duration {
-    for _ in 0..200 {
-        let wait = keeper.pass().unwrap();
-        if wait > Duration::from_millis(1) {
-            return wait;
+    let mut wait = Duration::ZERO;
+    for _ in 0..100 {
+        wait = keeper.pass().unwrap();
+        if wait == IDLE {
+            break;
         }
-        std::thread::sleep(wait);
+        std::thread::sleep(Duration::from_millis(2));
     }
-    Duration::from_millis(1)
+    wait
 }
 
 #[test]

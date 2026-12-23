@@ -8,12 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, ensure};
 use libbpf_rs::{MapCore, MapFlags, MapHandle, ObjectBuilder, Program, RingBufferBuilder};
 
 /// As `NAME` and `LAYERS` on the kernel side.
 const NAME: usize = 64;
-const LAYERS: usize = 16;
+const LAYERS: usize = 64;
+/// What `know` says of a layer that is being made.
+const AGAIN: u32 = 2;
 const QUEUE: &str = "aftersync";
 /// The most a card of the pair can carry: what fits a tap fits the queue.
 const MTU: &str = "65535";
@@ -28,6 +30,8 @@ struct RawHost {
     strangers: u32,
     epoch: u64,
     blind: u64,
+    crowd: u32,
+    pad: u32,
 }
 
 #[repr(C)]
@@ -173,14 +177,46 @@ fn pin(fd: i32, at: &Path) -> anyhow::Result<()> {
     }
 }
 
+/// The name of this build's kernel side.
+fn build() -> String {
+    let sum = OBJECT
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |sum, byte| (sum ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3));
+    format!("build-{sum:016x}")
+}
+
+/// Takes away what is pinned there, whichever build it is of: what stands at the taps first, then their queues' cards.
+fn clear(pins: &Path) -> anyhow::Result<()> {
+    let mut taps = Vec::new();
+    for link in std::fs::read_dir(pins.join("links"))? {
+        let link = link?;
+        if let Some(tap) = link.file_name().to_str().and_then(|name| name.strip_prefix("leaving-")) {
+            taps.push(tap.to_owned());
+            std::fs::remove_file(link.path())?;
+        }
+    }
+    for tap in taps {
+        let _ = run("ip", &["link", "del", &format!("as{tap}")]);
+    }
+    std::fs::remove_dir_all(pins).with_context(|| format!("{} stays", pins.display()))
+}
+
 impl Kernel {
     pub fn is_up(pins: &Path) -> bool {
         pins.join("links/queue").exists()
     }
 
+    /// Whether what is pinned there is of this build, by a directory with the name of its kernel side.
+    fn is_ours(pins: &Path) -> bool {
+        pins.join(build()).exists()
+    }
+
     /// Goes on with what is pinned under `pins`, or loads the kernel side and pins it there. `directory` is where the
     /// storage server keeps its layers.
     pub fn up(pins: &Path, directory: &Path) -> anyhow::Result<Self> {
+        if Self::is_up(pins) && !Self::is_ours(pins) {
+            clear(pins).context("take away the kernel side of another build")?;
+        }
         if !Self::is_up(pins) {
             Self::load(pins).with_context(|| format!("load the kernel side into {}", pins.display()))?;
         }
@@ -219,6 +255,7 @@ impl Kernel {
         for part in ["maps", "programs", "links"] {
             std::fs::create_dir_all(pins.join(part))?;
         }
+        std::fs::create_dir(pins.join(build()))?;
         let mut object = ObjectBuilder::default().open_memory(OBJECT)?.load()?;
         for mut map in object.maps_mut() {
             let name = map.name().to_string_lossy().into_owned();
@@ -346,19 +383,21 @@ impl Kernel {
             .collect()
     }
 
-    /// Says which layers are under the machine at this tap: what it says waits for all that is on its way in them.
+    /// Says which layers are under the machine at this tap: what it says waits for all that is on its way in them. With more
+    /// than there is room for it says nothing at all any more, and that is an error.
     pub fn scope(&self, tap: &str, layers: &[String]) -> anyhow::Result<()> {
-        ensure!(
-            layers.len() <= LAYERS,
-            "{} layers under one machine have not settled; at most {LAYERS} can be waited for",
-            layers.len()
-        );
         let side = self.side_of(index(tap)?).with_context(|| format!("no gate at {tap}"))?;
         let mut scope = RawScope { layers: layers.len() as u32, pad: 0, layer: [[0; NAME]; LAYERS] };
         for (place, layer) in scope.layer.iter_mut().zip(layers) {
             *place = name(layer)?;
         }
-        Ok(self.scopes.update(&side.to_ne_bytes(), bytes(&scope), MapFlags::ANY)?)
+        self.scopes.update(&side.to_ne_bytes(), bytes(&scope), MapFlags::ANY)?;
+        ensure!(
+            layers.len() <= LAYERS,
+            "{} layers under one machine are not whole in the pool, and at most {LAYERS} can be watched: nothing it says leaves",
+            layers.len()
+        );
+        Ok(())
     }
 
     /// Takes a layer in: its machine's scope is set. `found` is what its files say was written and is in the pool, for a
@@ -372,8 +411,16 @@ impl Kernel {
             ctx_size_in: size_of::<RawKnown>() as u32,
             ..Default::default()
         };
-        // SAFETY: the descriptor, the context and the options are alive for the call.
-        let done = unsafe { libbpf_rs::libbpf_sys::bpf_prog_test_run_opts(self.know.as_raw_fd(), &raw mut options) };
+        let mut done = 0;
+        // Again when the layer is being made at this very moment.
+        for _ in 0..100 {
+            // SAFETY: the descriptor, the context and the options are alive for the call.
+            done = unsafe { libbpf_rs::libbpf_sys::bpf_prog_test_run_opts(self.know.as_raw_fd(), &raw mut options) };
+            if done != 0 || options.retval != AGAIN {
+                break;
+            }
+            std::thread::sleep(Duration::from_micros(100));
+        }
         ensure!(
             done == 0,
             "the kernel side did not take the layer {layer}: {}",
@@ -468,9 +515,6 @@ impl Kernel {
         }
         let pins = self.pins.clone();
         drop(self);
-        match std::fs::remove_dir_all(&pins) {
-            Ok(()) => Ok(()),
-            Err(error) => bail!("{} stays: {error}", pins.display()),
-        }
+        clear(&pins)
     }
 }
