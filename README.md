@@ -137,6 +137,6 @@ Holding output until the writes behind it are durable is an old and good idea: [
 | `tests/kernel.rs` | tests against a real kernel, with a stand-in for the storage server |
 | `prove/` | the experiments. Each says at its top what it asks: `cut.py`, `order.py`, `keys.py`, `apps.py`, `install.py`, `change.py`, `pause.py`, `stream.py`, `born.py` |
 
-`cargo test` runs anywhere; `cargo test --test kernel -- --ignored --test-threads=1` needs root and a 6.17 kernel. `.github/workflows/check.yml` runs both on every push.
+`cargo test` needs no rights; `cargo test --test kernel -- --ignored --test-threads=1` needs root and a 6.17 kernel. `.github/workflows/check.yml` runs both on every push.
 
 By team Yavascan, for the virtax Holiday Hackathon. MIT.

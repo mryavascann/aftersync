@@ -53,6 +53,8 @@ const REST: &str = "what is left here, on this server's disk";
 pub const IDLE: Duration = Duration::from_secs(1);
 const AGAIN: Duration = Duration::from_millis(100);
 const SOON: Duration = Duration::from_millis(10);
+/// In less no pool takes more than one file of a layer.
+const CLOSELY: Duration = Duration::from_millis(50);
 const NOW: Duration = Duration::from_millis(1);
 
 /// Where virtax keeps what we read.
@@ -151,8 +153,9 @@ pub struct Keeper {
     /// When the layers' files were read last; those that had more in them than was seen being written, and those that still
     /// had when they were read again.
     checked: Option<Instant>,
-    /// How many writes the kernel side had not seen by then.
+    /// How many writes the kernel side had not seen by then, and how many of them were told of.
     missed: u64,
+    missed_told: u64,
     ahead: BTreeMap<String, u64>,
     unseen: BTreeSet<String>,
     /// Layers that could not be noted as open. Their machines are silent until they are.
@@ -290,6 +293,7 @@ impl Keeper {
             leaving: None,
             checked: None,
             missed: 0,
+            missed_told: 0,
             ahead,
             unseen: BTreeSet::new(),
             unnoted: BTreeSet::new(),
@@ -377,15 +381,14 @@ impl Keeper {
         Ok(if let Some(since) = self.held_up {
             // Late by an eighth of what it has waited already, at most.
             late(since).clamp(NOW, SOON)
-        } else if self.listed.is_some() && !self.running.is_empty()
-            || left_waited_for && !self.is_left_waited_for()
-            || self.is_about_to_begin()?
-        {
+        } else if self.listed.is_some() && !self.running.is_empty() || left_waited_for && !self.is_left_waited_for() {
             // The first list is here, and the machines that ran before us can have their gates now. Or one has nothing to wait
             // for any more, and is to be told.
             SOON
         } else if let Some(since) = self.wanting.filter(|_| open) {
             late(since).clamp(SOON, AGAIN)
+        } else if self.is_about_to_begin()? {
+            CLOSELY
         } else if self.listing.is_some()
             || !self.wrong.is_empty()
             || self.leaving.is_some()
@@ -412,7 +415,7 @@ impl Keeper {
         let mut layers = self.kernel.layers()?.into_iter();
         Ok(layers.any(|layer| {
             layer.written > files::SEGMENT
-                && layer.durable <= files::HEAD
+                && layer.durable < layer.written
                 && is_open(&layer.name)
                 && !asking.contains(&layer.name)
         }))
@@ -651,24 +654,15 @@ impl Keeper {
             && self.order.new_ones().is_empty()
             && taps(&self.places.taps)?.values().all(|tap| self.kernel.is_stopped(*tap))
         {
-            let written: BTreeMap<&str, u64> =
-                layers.iter().map(|layer| (layer.name.as_str(), layer.written)).collect();
+            let written: BTreeSet<&str> = layers.iter().map(|layer| layer.name.as_str()).collect();
             let listed: BTreeMap<String, bool> =
                 self.disks.values().flatten().map(|layer| (files::spelled(&layer.name), layer.whole)).collect();
             let mut owed = BTreeMap::new();
             for name in files::layers(&self.places.layers)? {
-                let spoken_of = written.contains_key(name.as_str()) || self.state.layers.contains_key(&name);
-                if listed.get(&name).map_or(!spoken_of, |whole| *whole) {
-                    continue;
+                let spoken_of = written.contains(name.as_str()) || self.state.layers.contains_key(&name);
+                if !listed.get(&name).map_or(!spoken_of && self.is_nobodys(&name), |whole| *whole) {
+                    owed.insert(name, u64::MAX);
                 }
-                // One that may be any machine's is not known, and is brought to the pool all the same.
-                let until = if self.strange.contains(&name) {
-                    let there = files::found(&self.places.layers.join(&name)).map_or(0, |found| found.0);
-                    there.max(written.get(name.as_str()).copied().unwrap_or_default())
-                } else {
-                    u64::MAX
-                };
-                owed.insert(name, until);
             }
             self.owed = Some(owed);
         }
@@ -676,6 +670,14 @@ impl Keeper {
             return Ok(());
         };
         count(owed, &layers, &self.unseen);
+        // One that may be any machine's is not known, and is brought to the pool all the same.
+        for layer in layers.iter().filter(|layer| self.strange.contains(&layer.name)) {
+            if let Some(until) = owed.get_mut(&layer.name).filter(|until| **until == u64::MAX)
+                && let Ok((end, _)) = files::found(&self.places.layers.join(&layer.name))
+            {
+                *until = end.max(layer.written);
+            }
+        }
         let durable = |name: &str| layers.iter().find(|layer| layer.name == name).map_or(0, |layer| layer.durable);
         owed.retain(|name, written| durable(name) < *written && self.places.layers.join(name).exists());
         // The storage server brings to the pool only what is open: what is left of a machine that does not run stays here, and
@@ -728,10 +730,11 @@ impl Keeper {
         self.checked = Some(Instant::now());
         let missed = self.kernel.missed()?;
         let more = missed > self.missed;
-        if more {
+        let before = std::mem::replace(&mut self.missed_told, missed);
+        if missed > before {
             eprintln!(
                 "{} writes went by unseen: what was said right after them did not wait for them",
-                missed - self.missed
+                missed - before
             );
             self.loosen();
         }
@@ -757,7 +760,14 @@ impl Keeper {
             self.kernel.layers()?.into_iter().map(|layer| (layer.name, layer.written + APART)).collect();
         let before = self.unseen.len();
         for (name, end) in std::mem::take(&mut self.ahead) {
-            if seen.get(&name).is_some_and(|seen| end > *seen) && self.unseen.insert(name.clone()) {
+            if !seen.get(&name).is_some_and(|seen| end > *seen) || !self.unseen.insert(name.clone()) {
+                continue;
+            }
+            if end == u64::MAX {
+                eprintln!(
+                    "{name}: its files could not be read; nothing leaves the machine; `aftersync off` lets it go"
+                );
+            } else {
                 eprintln!(
                     "{name}: {end} bytes are in its files, and not all of them were seen being written: this virtax writes in a \
                      way this build does not see, and nothing leaves the machine; `aftersync off` lets it go"

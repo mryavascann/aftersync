@@ -102,14 +102,21 @@ def die(kind, ours):
     kill_all(); time.sleep(.5); ours.reboot()
 
 
-def come_back(kind, ours):
+def come_back(kind, ours, frozen={}):
+    """The server starts again. `frozen`: layers of so many files at most, whose marks of what the pool has are not there. virtax
+    does not sync a mark, and so a power cut may leave none. Then only aftersync's notes tell that the pool may have the layer."""
     if kind == "gone": host(f"rm -rf {LAYERS}/*")
     else:
         apart = os.path.ismount(HOME)
         if apart: must(f"umount {HOME}")
         host(f"for i in 1 2 3 4 5 6 7 8; do umount {KEEP} && break; fuser -km {KEEP}; sleep .5; done"); must(f"mount {SOURCE} {KEEP}")
         if apart: one_disk()
+    for name in frozen: host(f"rm -f {LAYERS}/{name}/pushed")
     mended = ours.mend() if ours.on else ""
+    for name, files in frozen.items():
+        begins = int.from_bytes(open(f"{LAYERS}/{name}/layer", "rb").read()[24:32], "little")
+        if begins != files << 26: raise RuntimeError(f"the record of {name} says that this server's part begins at {begins}")
+        print(f"{name}: its record says that its first {files} files are not here", flush=True)
     must(f"systemctl start {UNITS}"); trim()
     return mended
 

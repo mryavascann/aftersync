@@ -1613,8 +1613,8 @@ fn how_many_files_a_frozen_layer_has_is_noted_before_its_disk_goes_on() {
     let note: serde_json::Value = serde_json::from_slice(&made.join().unwrap()).unwrap();
     assert!(note["layers"]["lyr_a"]["frozen"].as_u64().is_some_and(|files| files >= 2), "{note}");
     // The storage server has not heard of it yet.
-    lab.storage.write("lyr_a", 5 * (64 << 20));
-    until(&mut keeper, "it is noted", || records.files_noted("lyr_a").filter(|files| *files >= 5));
+    lab.storage.write("lyr_a", 30 * (64 << 20));
+    until(&mut keeper, "it is noted", || records.files_noted("lyr_a").filter(|files| *files >= 30));
     lab.kernel = Some(keeper.into_kernel());
 }
 
@@ -1622,13 +1622,34 @@ fn how_many_files_a_frozen_layer_has_is_noted_before_its_disk_goes_on() {
 #[test]
 #[ignore = "needs root"]
 fn that_the_pool_begins_to_have_a_large_layer_is_looked_for_closely() {
+    is_looked_for_closely(0);
+}
+
+#[test]
+#[ignore = "needs root"]
+fn that_the_pool_begins_to_have_a_layer_whose_record_we_left_is_looked_for_closely() {
+    is_looked_for_closely(64 << 20);
+}
+
+/// What is in the layer's log before `own` is not here.
+fn is_looked_for_closely(own: u64) {
     let mut lab = Lab::new();
     let (records, machine) = (Records::new(&lab), Machine::new(1));
     let mut keeper = all_is_there(&records, &mut lab, &machine);
     lab.storage.write("lyr_a", 16384);
     records.list(&[("dsk_a", &[("lyr_a", "frozen", "no"), ("lyr_c", "live", "-")])]);
-    lab.storage.write("lyr_c", 8192);
-    lab.storage.write("lyr_c", (64 << 20) + 8192);
+    if own == 0 {
+        lab.storage.write("lyr_c", 8192);
+    } else {
+        let mut record = b"VXLL\x01\0\x05\0".to_vec();
+        record.extend([64 << 20, 4 << 20, own].iter().flat_map(|number: &u64| number.to_le_bytes()));
+        record.extend(b"lyr_c");
+        record.extend([0xf6, 0x5b, 0x0a, 0xad]);
+        std::fs::create_dir(lab.storage.0.join("lyr_c")).unwrap();
+        std::fs::write(lab.storage.0.join("lyr_c/layer"), record).unwrap();
+        std::fs::write(lab.storage.0.join("lyr_c/0"), "read back from the pool").unwrap();
+    }
+    lab.storage.write("lyr_c", (64 << 20) + 16384);
     look(&mut keeper);
     let upper = push(&lab.storage.0, "lyr_c", "virtax-push-lyr_c");
     std::thread::sleep(SOON);
@@ -1639,9 +1660,9 @@ fn that_the_pool_begins_to_have_a_large_layer_is_looked_for_closely() {
     assert_eq!(records.state("lyr_c"), Some(Here::Open));
     for _ in 0..20 {
         let wait = keeper.pass().unwrap();
-        assert!(wait <= Duration::from_millis(20), "{wait:?}");
+        assert!(wait <= Duration::from_millis(50), "{wait:?}");
     }
-    lab.storage.push("lyr_c", 1 << 20);
+    lab.storage.push("lyr_c", own + (1 << 20));
     until(&mut keeper, "it is noted", || (records.state("lyr_c") == Some(Here::Begun)).then_some(()));
     assert_eq!(look(&mut keeper), IDLE);
     lab.kernel = Some(keeper.into_kernel());
@@ -1680,6 +1701,33 @@ fn a_layer_that_may_be_any_machines_is_not_taken_for_one_that_was_left() {
     lab.kernel = Some(keeper.into_kernel());
 }
 
+/// The other disk of its machine is in no list. It speaks to nobody then, and what it writes comes to the pool all the same.
+#[test]
+#[ignore = "needs root"]
+fn a_layer_that_no_gate_takes_in_keeps_nobody_from_being_mended() {
+    let mut lab = Lab::new();
+    let (records, machine, other) = (Records::new(&lab), Machine::new(1), Machine::new(2));
+    lab.storage.write("lyr_a", 8192);
+    drop(lab.kernel.take());
+    Kernel::off(pins()).unwrap();
+    lab.kernel = Some(Kernel::up(pins(), &lab.storage.0).unwrap());
+    lab.storage.write("lyr_b", 8192);
+    records.list(&[("dsk_a", &[("lyr_a", "live", "-")]), ("dsk_b", &[("lyr_b", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a", "dsk_never"]), (&other, &["dsk_b"])]);
+    let mut keeper = records.keeper(&mut lab);
+    let home = Home::new(&records.home.join("home")).unwrap();
+    look(&mut keeper);
+    lab.storage.write("lyr_a", 16384);
+    look(&mut keeper);
+    assert!(home.is_loose());
+    lab.storage.push("lyr_b", 8192);
+    look(&mut keeper);
+    assert!(home.is_loose(), "the pool does not have all that was written");
+    lab.storage.push("lyr_a", 16384);
+    until(&mut keeper, "all of it is there", || (!home.is_loose()).then_some(()));
+    lab.kernel = Some(keeper.into_kernel());
+}
+
 /// What is left of a layer of a disk that is gone says nothing to anybody.
 #[test]
 #[ignore = "needs root"]
@@ -1687,8 +1735,11 @@ fn a_directory_that_nothing_speaks_of_is_not_noted() {
     let mut lab = Lab::new();
     let (records, machine) = (Records::new(&lab), Machine::new(1));
     std::fs::create_dir(lab.storage.0.join("lyr_gone")).unwrap();
+    // The storage server names this one itself, and tells of it later.
+    std::fs::create_dir(lab.storage.0.join("dsk_a%2e18f3")).unwrap();
     let keeper = all_is_there(&records, &mut lab, &machine);
     assert_eq!(records.state("lyr_gone"), None);
+    assert_eq!(records.state("dsk_a%2e18f3"), Some(Here::Left));
     lab.kernel = Some(keeper.into_kernel());
 }
 

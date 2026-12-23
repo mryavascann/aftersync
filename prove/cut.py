@@ -9,8 +9,8 @@ cut.py OUT KINDxN...: every KIND is done N times with plain virtax and N times w
   stuck    as power, while the pool did not answer and the machine's disk was copied twice, with 150 MB written before the second
            copy; the pool answers again afterwards
   whole    as stuck, but aftersync's own program is dead before the pool answers again, and the power goes when the pool has the
-           copied layers whole: aftersync's notes do not say so. All of the disk is read afterwards, 200 MB are written, and the
-           power goes once more; with aftersync only
+           copied layers whole: neither aftersync's notes say so, nor virtax's marks. All of the disk is read afterwards, 200 MB
+           are written, and the power goes once more; with aftersync only
   off      as power, 4 s after aftersync was switched off: not more may be gone than with plain virtax
 Run it on a server that has one virtax node and nothing else: node.sh makes one."""
 import json, os, re, subprocess, sys, time
@@ -71,16 +71,16 @@ def one(kind, on, k):
     if kind == "alone": ours.kill(); time.sleep(1)
     clients.all_answered()
     if kind == "quiet": clients.stop(); all_in_the_pool()
-    copies = []
+    copies, frozen = [], {}
     if kind in ("stuck", "whole"):
-        subprocess.Popen(["bash", "prove/far.sh", "14000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1.5)
+        subprocess.Popen(["bash", "prove/far.sh", "14000" if kind == "stuck" else "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1.5)
         for c in "ab":
             copies.append(subprocess.Popen(["vx", "disk", "copy", BOOT, "--name", f"{c}{int(on)}{k}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)); time.sleep(2)
             if c == "a": subprocess.Popen(["vx", "machine", "exec", M, "--no-terminal", "--", "sh", "-c", "dd if=/dev/urandom of=/var/lib/postgresql/more bs=1M count=150 conv=fsync"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(2)
         print("copies asked for:", [c.poll() for c in copies], storage_said("frozen|sealed|new layer"), open(f"{HOME}/open.json").read() if on else "")
     if kind == "whole":
-        frozen = frozen_here(); ours.kill(); [c.wait() for c in copies]; pool(os.environ.get("FAR") or 0)
-        if not frozen: raise RuntimeError("no layer was frozen that the pool had nothing of")
+        frozen = frozen_here(); ours.kill(); must("bash prove/far.sh go"); [c.wait() for c in copies]
+        if max(frozen.values(), default=0) < 18: raise RuntimeError(f"no layer of two files was frozen that the pool had nothing of: {frozen}")
         whole_there(set(frozen)); print("whole in the pool, and noted here:", frozen_here())
     if kind == "off":
         if on: ours.kill(); must(f"{OURS} off")
@@ -88,7 +88,7 @@ def one(kind, on, k):
     left, gates, how = behind(), ours.gates() if kind not in ("quiet", "whole") else "", "gone" if kind in ("gone", "alone") else "power"
     die(how, ours); clients.stop(); [c.kill() for c in copies]
     if kind == "stuck": pool(os.environ["FAR"])
-    mended = come_back(how, ours); back = ready()
+    mended = come_back(how, ours, frozen); back = ready()
     r = after(path) | dict(back_s=back, sound=sound(), behind_kib=left)
     print(kind, WITH if on else PLAIN, k, r, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|not served|sealed"), flush=True)
     if kind == "whole": r |= once_more(ours, path)
