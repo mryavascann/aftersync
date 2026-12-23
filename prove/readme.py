@@ -70,8 +70,8 @@ def picture():
     for path, r in found.items():
         if PLAIN in r and "rows" in r[PLAIN]:
             a, b = r[PLAIN], r[WITH]
-            return (f"One death on each side: the pool beside the server stops answering, and {a['died_s'] - a['silenced_s']:.0f} s later the server dies with every layer it kept on its own disk. Plain virtax went on acknowledging rows and lost {a['gone']:,} of {a['told']:,}. "
-                    f"With aftersync the clients waited, and none of {b['told']:,} was lost, although its own program had been killed {b['died_s'] - b['killed_s']:.1f} s before ([every row](prove/{'/'.join(path.replace(os.sep, '/').split('/')[-3:])})).")
+            return (f"One death on each side: the pool beside the server stops answering, and {a['died_s'] - a['silenced_s']:.0f} s later the server dies, and its own copy of the disk with it. Plain virtax went on acknowledging rows and lost {a['gone']:,} of {a['told']:,}. "
+                    f"With aftersync the clients waited, and none of {b['told']:,} was lost, although aftersync's own program had been killed {b['died_s'] - b['killed_s']:.1f} s before ([every row](prove/{'/'.join(path.replace(os.sep, '/').split('/')[-3:])})).")
     return ""
 
 
@@ -82,6 +82,19 @@ def more(): return lost([(kind, pool) for kind in DEATHS for pool in (FAR, NEAR)
 def total():
     ours = [c for (_, _, side), c in deaths().items() if side == WITH]
     return f"In this table and the folded one below, the server died {sum(len(c['told']) for c in ours)} times with aftersync, with {sum(sum(c['told']) for c in ours):,} acknowledged rows. None was lost."
+
+
+def price():
+    """Both ends of what it costs with a pool that is far away: one flush for a reply, and many."""
+    waits, upload = {}, {}
+    for pool, (side,), v in each(rf"(?:gone|power|copy), ({PLAIN}|{WITH}): a client waits, ms"):
+        if pool == FAR: waits.setdefault(side, []).extend(v)
+    for pool, (side,), v in each(rf"nextcloud, ({PLAIN}|{WITH}|{WAITS}), ms, \d"):
+        if pool == FAR: upload.setdefault(side, []).append(v)
+    if not waits or not upload: return ""
+    ms = {side: sum(v["median"] for v in vs) / len(vs) for side, vs in upload.items()}
+    return (f"The price is latency, and it depends on the pool. With one 10 ms away, a client of the Postgres below waits {middle(waits[WITH]):.0f} ms for a row instead of {middle(waits[PLAIN]):.0f}. "
+            f"An upload to Nextcloud, with {middle([v['flushes_each'] for vs in upload.values() for v in vs]):.0f} flushes, takes {ms[WITH]:,.0f} ms instead of {ms[PLAIN]:,.0f}, and {ms[WAITS]:,.0f} if every flush waits ([more of this](#what-it-costs)).")
 
 
 def rates():
@@ -165,7 +178,7 @@ def server():
 
 
 with open(README, encoding="utf-8") as f: text = f.read()
-for name, make in dict(picture=picture, cuts=cuts, total=total, more=more, rates=rates, order=order, parts=parts, proof=proof, cost=cost, stream=stream, server=server).items():
+for name, make in dict(picture=picture, price=price, cuts=cuts, total=total, more=more, rates=rates, order=order, parts=parts, proof=proof, cost=cost, stream=stream, server=server).items():
     body = make(); print(f"== {name}\n{body}\n")
     if not body and "partly" not in sys.argv: sys.exit(f"nothing was found for `{name}`")
     text, n = re.subn(rf"<!-- {name} -->\n(?:.*?<!-- /{name} -->\n)?", lambda m: f"<!-- {name} -->\n{body}\n<!-- /{name} -->\n", text, flags=re.S)

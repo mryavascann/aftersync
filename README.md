@@ -5,28 +5,30 @@
 ![Every acknowledged row of one run, as a dot. With plain virtax the last of them are missing after the server's death; with aftersync none is.](docs/one-death.png)
 
 <!-- picture -->
-One death on each side: the pool beside the server stops answering, and 3 s later the server dies with every layer it kept on its own disk. Plain virtax went on acknowledging rows and lost 12,120 of 27,806. With aftersync the clients waited, and none of 8,522 was lost, although its own program had been killed 4.5 s before ([every row](prove/numbers/silent-0/silent-0.json)).
+One death on each side: the pool beside the server stops answering, and 3 s later the server dies, and its own copy of the disk with it. Plain virtax went on acknowledging rows and lost 12,120 of 27,806. With aftersync the clients waited, and none of 8,522 was lost, although aftersync's own program had been killed 4.5 s before ([every row](prove/numbers/silent-0/silent-0.json)).
 <!-- /picture -->
 
-A database acknowledges a commit once its disk has confirmed a flush. On virtax a flush [returns as soon as the storage server has the write](https://docs.virtax.dev/internals/storage), and the write reaches the pool in the background. That keeps a machine's disk fast. It also means that a server that dies can lose what it had not pushed ([the docs put it at up to 2 GiB per disk](https://docs.virtax.dev/concepts/disks)), and rows that a client saw acknowledged can be among it. [No setting makes a flush wait for the pool](https://github.com/boxd-sh/virtax/blob/v0.1.18/sdk/rust/src/disk.rs#L90), and if every flush did, each would cost a wait.
+A database acknowledges a commit once its disk has confirmed a flush. On virtax a flush [returns as soon as the storage server has the write](https://docs.virtax.dev/internals/storage), and the write reaches the pool in the background. That keeps a machine's disk fast. It also means that a server that dies can lose what it had not pushed ([the docs put it at up to 2 GiB per disk](https://docs.virtax.dev/concepts/disks)), and rows that a client saw acknowledged can be among it. [No setting makes a flush wait for the pool](https://github.com/boxd-sh/virtax/blob/v0.1.18/sdk/rust/src/disk.rs#L90).
 
 aftersync does three things about that:
 
 1. **It delays the reply, not the flush.** One wait per reply, however many flushes led to it. Each machine gets a gate for that, a packet queue written in eBPF, which keeps working when aftersync's own program is dead.
-2. **It keeps the layers of a disk in order.** Right after a disk is copied, virtax can bring a later write to the pool before an earlier one. With aftersync a layer's push waits for the layers below it.
-3. **It sets a short local copy aside.** After a power cut virtax can open the server's own copy of a layer although the pool has more of it.
+2. **It keeps the layers of a disk in order.** A virtax disk is a chain of layers, and a copy of the disk puts a new one on top. Right after that, [virtax can bring a later write to the pool before an earlier one](#two-holes-we-found-on-the-way). With aftersync a layer's push waits for the layers below it.
+3. **It sets a short local copy aside.** After a power cut the server's own copy of a layer can end earlier than the pool's, and [virtax can open it all the same](#two-holes-we-found-on-the-way). aftersync moves that copy away before virtax starts, and virtax reads the layer from the pool.
 
-We found [the last two](#two-holes-we-found-on-the-way) while testing the first.
+<!-- price -->
+The price is latency, and it depends on the pool. With one 10 ms away, a client of the Postgres below waits 42 ms for a row instead of 2. An upload to Nextcloud, with 41 flushes, takes 246 ms instead of 217, and 1,275 if every flush waits ([more of this](#what-it-costs)).
+<!-- /price -->
 
 ## What is lost when a server dies
 
 Eight clients in a network namespace of their own add rows to an unmodified Postgres in a virtax machine, and write down every row that was acknowledged. In the middle of that the server dies. It comes back, the machine starts, and we count which acknowledged rows are missing. Plain virtax and aftersync take turns on the same server.
 
 - **Disk lost:** every layer that the storage server kept on the server's own disk is deleted, and virtax reads the machine's disk from the pool. What virtax's control program keeps on that disk stays: it is [the only record of which part of the pool holds which disk](https://docs.virtax.dev/setup/backups).
-- **Power cut:** the server's disk stays, with only what had been synced to it. A capture (`vx machine capture`) before it freezes the disk's newest layer, as a copy does.
+- **Power cut:** the server's disk stays, with only what had been synced to it. In some of the deaths the machine had just been captured (`vx machine capture`): that freezes the disk's newest layer, as a copy does.
 - **Pool:** a loop device of its own in the same server ("beside the server"), or that device delayed by device-mapper until a synced write to it takes 10 ms ("10 ms away").
 
-Each cell says how many acknowledged rows were **lost**, of how many, added up over the deaths in the last column.
+Each cell says how many acknowledged rows were **lost**, of how many, added up over the deaths in the last column. A client sends its next row when it has the reply to the last one, so with aftersync there are fewer.
 
 | How the server dies | Pool | Plain virtax | With aftersync | Deaths on each side |
 |---|---|---|---|---|
@@ -67,7 +69,7 @@ We simulate a power cut: the file system is shut down without writing anything m
 
 </details>
 
-The price is latency. Each of the eight clients waits for its reply before it sends the next row, so they also get fewer rows in:
+What the clients saw meanwhile:
 
 | Pool | | Plain virtax | With aftersync |
 |---|---|---|---|
@@ -82,7 +84,7 @@ A push to the pool that is 10 ms away takes about 20 ms, and what is written whi
 
 ## Two holes we found on the way
 
-**A later write without an earlier one.** A virtax disk is a chain of layers, and a copy gives it a new one on top. Right after a copy, virtax pushes the old layer and the new one side by side. If the server dies then, the pool can hold a later write without an earlier one, although the machine flushed between the two. In one of these deaths records 0 to 1,609 and 4,365 to 4,484 came back, and nothing in between. A database relies on a flushed write being there when a later one is. With aftersync, a layer's push waits until the layers below it are in the pool.
+**A later write without an earlier one.** Right after a copy, virtax pushes the old layer and the new one side by side. If the server dies then, the pool can hold a later write without an earlier one, although the machine flushed between the two. In one of these deaths records 0 to 1,609 and 4,365 to 4,484 came back, and nothing in between. A database relies on a flushed write being there when a later one is. With aftersync, a layer's push waits until the layers below it are in the pool.
 
 Here a program writes numbered 64 KiB records and flushes each before the next. Each number is one death: how many records survived although an earlier one was missing.
 
@@ -208,7 +210,7 @@ Milliseconds until the client has its reply: the medians of two turns. The two p
 | A small upload to Nextcloud | 41 | 10 ms away | 214 to 220 | 244 to 247 | 1,018 to 1,531 |
 <!-- /cost -->
 
-With one flush per reply and the pool beside the server, aftersync saves nothing. The more flushes a reply takes, and the farther away the pool is, the more aftersync saves.
+A row in Postgres waited for one push here, and mostly for two in the deaths above. With one flush per reply and the pool beside the server, aftersync saves nothing. The more flushes a reply takes, and the farther away the pool is, the more aftersync saves.
 
 <!-- stream -->
 A download from a machine runs at 510 MB/s with aftersync and 516 without. While the machine also writes and flushes, 64 to 68 times a second, it is 406 MB/s with aftersync and 468 without.
