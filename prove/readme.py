@@ -80,12 +80,8 @@ def more(): return lost([(kind, pool) for kind in DEATHS for pool in (FAR, NEAR)
 
 
 def total():
-    """Says as well which of the workflow's experiments did not end: what they would have shown is in none of these numbers."""
     ours = [c for (_, _, side), c in deaths().items() if side == WITH]
-    with open(".github/workflows/prove.yml") as f: jobs = re.findall(r"- \{ name: ([\w-]+)", f.read())
-    missing = [f"`{j}`" for j in jobs if j not in {os.path.basename(os.path.dirname(p)) for p in found}]
-    return (f"In this table and the folded one below, the server died {sum(len(c['told']) for c in ours)} times with aftersync, with {sum(sum(c['told']) for c in ours):,} acknowledged rows. None was lost."
-            + (f" {' and '.join(missing)}, {'one more experiment of the same run' if len(missing) == 1 else 'more experiments of the same run'}, did not finish and {'is' if len(missing) == 1 else 'are'} not in these numbers." if missing else ""))
+    return f"In this table and the folded one below, the server died {sum(len(c['told']) for c in ours)} times with aftersync, with {sum(sum(c['told']) for c in ours):,} acknowledged rows. None was lost."
 
 
 def rates():
@@ -104,12 +100,21 @@ def parts():
     return table([(DEATHS[kind], *[f"**{sum(cell[kind, side, 'gone']):,}** of {sum(cell[kind, side, 'told']):,}" for side in sides]) for kind in ("silent", "copy") if (kind, PLAIN, "told") in cell])
 
 
+UNFINISHED = {"order-near": "The same with the pool beside the server (`order-near`) did not finish: with aftersync on, a machine did not start again after a power cut."}
+
+
+def unfinished():
+    """What the workflow's experiments without a result were, said where their numbers would stand."""
+    with open(".github/workflows/prove.yml") as f: jobs = re.findall(r"- \{ name: ([\w-]+)", f.read())
+    return "".join("\n\n" + UNFINISHED[job] for job in jobs if job not in {os.path.basename(os.path.dirname(p)) for p in found})     # one that is not known here has to be written first
+
+
 def order():
     """Later records that are there while earlier ones are not: one number for each death."""
     how, cell = dict(gone="Disk lost", power="Power cut"), {}
     for pool, (kind, side, ms), rounds in each(rf"(\w+), ({PLAIN}|{WITH}), (\d+) ms after the new layer began"): cell.setdefault((pool != NEAR, kind, int(ms)), {}).setdefault(side, []).extend(r["later_without_earlier"] for r in rounds if r["counts"])
     shown = lambda xs: " and ".join(f"{x:,}" for x in xs)
-    return table([(f"{how[kind]} {ms} ms after a copy", AWAY[FAR if far else NEAR], shown(c.get(PLAIN, [])), shown(c.get(WITH, []))) for (far, kind, ms), c in sorted(cell.items())])
+    return table([(f"{how[kind]} {ms} ms after a copy", AWAY[FAR if far else NEAR], shown(c.get(PLAIN, [])), shown(c.get(WITH, []))) for (far, kind, ms), c in sorted(cell.items())]) + unfinished()
 
 
 def gap():

@@ -8,7 +8,7 @@
 One death on each side: the pool beside the server stops answering, and 3 s later the server dies with every layer it kept on its own disk. Plain virtax went on acknowledging rows and lost 12,120 of 27,806. With aftersync the clients waited, and none of 8,522 was lost, although its own program had been killed 4.5 s before ([every row](prove/numbers/silent-0/silent-0.json)).
 <!-- /picture -->
 
-A database acknowledges a commit once its disk has confirmed a flush. On virtax a flush [returns as soon as the storage server has the write](https://docs.virtax.dev/internals/storage), and the write reaches the pool in the background. That keeps a machine's disk fast. It also means that a server that dies [loses what it had not pushed, at most 2 GiB per disk](https://docs.virtax.dev/concepts/disks), and rows that a client saw acknowledged can be among it. [No setting makes a flush wait for the pool](https://github.com/boxd-sh/virtax/blob/v0.1.18/sdk/rust/src/disk.rs#L90), and if every flush did, each would cost a wait.
+A database acknowledges a commit once its disk has confirmed a flush. On virtax a flush [returns as soon as the storage server has the write](https://docs.virtax.dev/internals/storage), and the write reaches the pool in the background. That keeps a machine's disk fast. It also means that a server that dies can lose what it had not pushed ([the docs put it at up to 2 GiB per disk](https://docs.virtax.dev/concepts/disks)), and rows that a client saw acknowledged can be among it. [No setting makes a flush wait for the pool](https://github.com/boxd-sh/virtax/blob/v0.1.18/sdk/rust/src/disk.rs#L90), and if every flush did, each would cost a wait.
 
 aftersync does three things about that:
 
@@ -22,7 +22,7 @@ We found [the last two](#two-holes-we-found-on-the-way) while testing the first.
 
 Eight clients in a network namespace of their own add rows to an unmodified Postgres in a virtax machine, and write down every row that was acknowledged. In the middle of that the server dies. It comes back, the machine starts, and we count which acknowledged rows are missing. Plain virtax and aftersync take turns on the same server.
 
-- **Disk lost:** every layer that the storage server kept on the server's own disk is deleted, and virtax reads the machine's disk from the pool. What virtax's control program keeps on that disk stays: it is the only record of what is where in the pool.
+- **Disk lost:** every layer that the storage server kept on the server's own disk is deleted, and virtax reads the machine's disk from the pool. What virtax's control program keeps on that disk stays: it is [the only record of which part of the pool holds which disk](https://docs.virtax.dev/setup/backups).
 - **Power cut:** the server's disk stays, with only what had been synced to it. A capture (`vx machine capture`) before it freezes the disk's newest layer, as a copy does.
 - **Pool:** a loop device of its own in the same server ("beside the server"), or that device delayed by device-mapper until a synced write to it takes 10 ms ("10 ms away").
 
@@ -38,7 +38,7 @@ Each cell says how many acknowledged rows were **lost**, of how many, added up o
 <!-- /cuts -->
 
 <!-- total -->
-In this table and the folded one below, the server died 56 times with aftersync, with 257,555 acknowledged rows. None was lost. `order-near`, one more experiment of the same run, did not finish and is not in these numbers.
+In this table and the folded one below, the server died 56 times with aftersync, with 257,555 acknowledged rows. None was lost.
 <!-- /total -->
 
 We simulate a power cut: the file system is shut down without writing anything more (`EXT4_IOC_SHUTDOWN`), every virtax process is killed, the file system is mounted again and virtax starts. That can lose far more than a lost disk, because virtax then opens its local copy, [which may lack what was written since it was last synced](#two-holes-we-found-on-the-way).
@@ -91,9 +91,11 @@ Here a program writes numbered 64 KiB records and flushes each before the next. 
 <!-- order -->
 | Disk lost 100 ms after a copy | 10 ms away | 78 and 120 | 0 and 0 |
 | Power cut 100 ms after a copy | 10 ms away | 0 and 0 | 0 and 0 |
+
+The same with the pool beside the server (`order-near`) did not finish: with aftersync on, a machine did not start again after a power cut.
 <!-- /order -->
 
-**A local copy that is shorter than the pool's.** After a power cut, virtax opens the copy of a layer on the server's own disk, unless the pool has a later 64 MiB file of it. It syncs that copy only before a checkpoint, as a rule once in 64 MiB of writes. So the copy may end earlier than the pool's, and a server can lose rows that were already safe in the pool. Before the storage server starts, `aftersync mend` sets such a copy aside, and virtax reads the layer from the pool. The copy is kept for a day.
+**A local copy that is shorter than the pool's.** After a power cut, virtax opens the copy of a layer on the server's own disk. Only for the layer still being written does it look first whether the pool has a later 64 MiB file. While it runs, it syncs that copy only before a checkpoint, as a rule once in 64 MiB of writes, and no more once a disk copy or a capture has frozen the layer. So the copy may end earlier than the pool's, and a server can lose rows that were already safe in the pool. Before the storage server starts, `aftersync mend` sets such a copy aside, and virtax reads the layer from the pool. The copy is kept for a day.
 
 Holding replies does not help against that: the rows are in the pool, and virtax does not see that its own copy is shorter. Setting copies aside does not help when the pool is behind. It takes both. Here the pool is 10 ms away, and every cell adds up two deaths:
 
@@ -122,8 +124,8 @@ The script makes the server a virtax node, runs the clients in a network namespa
 the server dies                                          acknowledged     lost   database intact
 disk lost, the pool was silent        plain virtax             31,349   16,666   yes
 disk lost, the pool was silent        with aftersync              454        0   yes
-power cut after a copy                plain virtax             14,857   14,857   yes
-power cut after a copy                with aftersync              454        0   yes
+power cut after a capture             plain virtax             14,857   14,857   yes
+power cut after a capture             with aftersync              454        0   yes
 ```
 <!-- /proof -->
 
@@ -133,7 +135,7 @@ Every number on this page comes from `prove/` and `film/`, run on GitHub's hoste
 
 ## Put it on a node
 
-aftersync is for a server that runs virtax by itself, control and worker in one: it asks virtax's control program there which layers a disk has. It needs kernel 6.17 or later, as virtax does. The pool must not be on the server's own disk, where [virtax's one-server guide](https://docs.virtax.dev/setup/install/one-server) puts it: a lost disk would take the pool too. `/var/lib/virtax/control`, virtax's record of what is where in the pool, has to survive as well.
+aftersync is for a server that runs virtax by itself, control and worker in one: it asks virtax's control program there which layers a disk has. It needs kernel 6.17 or later, as virtax does. The pool must not be on the server's own disk, where [virtax's one-server guide](https://docs.virtax.dev/setup/install/one-server) puts it: a lost disk would take the pool too. `/var/lib/virtax/control`, virtax's record of which part of the pool holds which disk, has to survive as well.
 
 ```bash
 git clone https://github.com/mryavascann/aftersync && cd aftersync
@@ -155,12 +157,12 @@ It is one Rust program with its eBPF inside, and two systemd units.
 
 | What happens | What follows |
 |---|---|
-| aftersync's program is killed, or hangs | The gates are in the kernel and go on holding and releasing. systemd starts the program again within seconds. Until then layers are pushed in virtax's own order, and a new layer, which nobody can assign to its machine yet, is waited for by every machine. |
+| aftersync's program is killed, or hangs | The gates are in the kernel and go on holding and releasing. systemd starts the program again within seconds. Until then layers are pushed in virtax's own order, and every machine waits for a new layer. |
 | The storage server restarts, or is killed | Machines keep running, as they do without aftersync. |
-| virtax is upgraded | `aftersync check` says whether the new version still writes the files we read. The installer asks it first and changes nothing if they do not fit. If the files ever hold writes that our eBPF program did not see, that machine's replies are held and the log says so. |
-| The pool stops answering | Machines run on, and their replies wait. After 10 s the log names the machine and how much it waits for. There is no time limit: a reply released early could acknowledge a row that is then lost. `aftersync off` releases everything at once. With or without aftersync, virtax makes a machine's writes wait when too much is not in the pool yet. |
+| virtax is upgraded | `aftersync check` says whether the new version still writes the files we read; the installer asks it first. If the files ever hold writes that our eBPF program did not see, that machine's replies are held and the log says so. |
+| The pool stops answering | Machines run on, and their replies wait, without a time limit: a reply released early could acknowledge a row that is then lost. After 10 s the log names the machine. `aftersync off` releases everything at once. |
 | aftersync cannot read or do something | It logs that once, tries again, and holds only the machine concerned. |
-| aftersync is installed, switched off or upgraded | Replies sent while a machine has no gate are not protected: they carry the same risk as on plain virtax. `aftersync status` names every machine without a gate, and says when the pool has not yet caught up with what was written before there was one. |
+| aftersync is installed, switched off or upgraded | Replies sent while a machine has no gate carry the same risk as on plain virtax. `aftersync status` names every machine without one. |
 
 ### When the storage server's directory is gone
 

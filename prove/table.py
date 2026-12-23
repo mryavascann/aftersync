@@ -2,7 +2,7 @@
 import json, re, sys
 
 SIDES, found = "(plain virtax|with aftersync)", {}
-HOW = dict(gone="disk lost", power="power cut", copy="power cut after a copy", quiet="power cut, the pool had all", silent="disk lost, the pool was silent", alone="disk lost, our program dead", stuck="power cut, the pool was silent", off="power cut, ours switched off")
+HOW = dict(gone="disk lost", power="power cut", copy="power cut after a capture", quiet="power cut, the pool had all", silent="disk lost, the pool was silent", alone="disk lost, our program dead", stuck="power cut, the pool was silent", off="power cut, ours switched off")
 for path in sys.argv[1:]:
     with open(path) as f: results = json.load(f)
     for name, value in results.items():

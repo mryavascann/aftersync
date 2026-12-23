@@ -144,7 +144,8 @@ def pool_said():
 
 
 def roomy():
-    """A pool that is full makes writes wait and loses more with plain virtax: nothing that is measured then counts."""
+    """A pool that is full makes writes wait and loses more with plain virtax: nothing that is measured then counts. Says how much of it is used, to see it coming."""
+    print(host("timeout 10 vx cluster pool"), flush=True)
     if said := pool_said(): raise RuntimeError(f"the pool has too little room: {said}")
 
 
@@ -161,7 +162,7 @@ def storage_said(what, last=5):
 def went_wrong(error):
     """Notes that an experiment did not get to its end, and where everybody stood."""
     import traceback
-    traceback.print_exception(error); rec("FAILED", repr(error)[:1500])
+    traceback.print_exception(error); rec("FAILED", repr(error)[:1500]); print(host("timeout 10 vx cluster pool"), pool_said())
     print(host(f"tail -n 40 /tmp/aftersync.log; {OURS} status; vx machine list; systemctl --no-pager --plain list-units 'virtax*' 'aftersync*'; "
                "journalctl -u aftersync -u virtax-storage -u virtax-worker -u virtax-control -p warning -n 40 --no-pager -o cat | cut -c1-400; "
                # What virtax warns of itself has no priority the journal knows.
