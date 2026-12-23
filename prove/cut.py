@@ -2,6 +2,8 @@
 
 cut.py OUT KINDxN...: every KIND is done N times with plain virtax and N times with aftersync, by turns. How the server dies:
   gone     with all it had of its machines' disks: only the pool is left, and what the control node knows
+  store    with all the storage server and aftersync had there. virtax then stops the machine, and refuses its disk, as the pool may
+           lack what was written last. That is seen first; then the storage server is told to go on with what the pool has
   silent   as gone, when the pool had not answered for 3 s
   power    what was not synced to its disk is lost
   copy     the same, right after a copy of the machine was taken
@@ -16,12 +18,13 @@ cut.py OUT KINDxN...: every KIND is done N times with plain virtax and N times w
 Run it on a server that has one virtax node and nothing else: node.sh makes one."""
 import json, os, re, subprocess, sys, time
 
-from logs import behind
+from logs import LAYERS, behind
 from node import *
 from pg import *
 from vx import end, rec, vx
 
 ROUNDS = [re.fullmatch(r"(\w+?)x(\d+)", r).groups() for r in sys.argv[2:]]
+STORE = os.path.dirname(LAYERS)
 LISTING = "virtax-control --config /etc/virtax/control.toml layers"
 KEPT = dict(told="told", gone="told and gone", sound="the table and its index are whole", behind_kib="KiB the pool did not have when it died",
             back_ms="how far back the loss goes, ms", a_second="rows a second", wait_ms="a client waits, ms", back_s="until the database takes connections again, s")
@@ -56,6 +59,30 @@ def whole_there(names, limit=60):
         if names <= whole: return
         time.sleep(.01)
     raise RuntimeError(f"the pool does not have all of {names} whole")
+
+
+def refused(ours, limit=90):
+    """The server comes up with nothing of what the storage server and aftersync had there: virtax stops the machine. Says why."""
+    began = host("date '+%F %T'"); host(f"rm -rf {STORE}/* {HOME}/*")
+    if ours.on: ours.mend()
+    must(f"systemctl start {UNITS}")
+    for _ in range(limit * 2):
+        said = host(f"journalctl -u virtax-worker --since '{began}' --no-pager -o cat | grep -m1 'the machine is stopped: the storage server does not serve'")
+        if said: return re.sub(r"\x1b\[[0-9;]*m", "", said)
+        time.sleep(.5)
+    raise RuntimeError("virtax did not refuse the disk")
+
+
+def go_on(ours):
+    """What a server's owner does who knows that the pool lacks nothing that counts."""
+    must("systemctl stop virtax-worker virtax-storage"); host(f"rm -rf {STORE}/*"); must(f"mkdir {STORE}/layers")
+    if ours.on: ours.mend()
+    must("systemctl start virtax-storage virtax-worker")
+    for _ in range(60):
+        said = vx("machine", "start", M, js=False, check=False)
+        if not said.returncode: return
+        time.sleep(1)
+    raise RuntimeError(f"the machine does not start: {said.stderr.decode()[-400:]}")
 
 
 def once_more(ours, path):
@@ -95,10 +122,12 @@ def one(kind, on, k):
     if kind == "off":
         if on: ours.kill(); must(f"{OURS} off")
         time.sleep(4)
-    left, gates, how = behind(), ours.gates() if kind not in ("quiet", "whole") else "", "gone" if kind in ("gone", "silent", "alone") else "power"
+    left, gates, how = behind(), ours.gates() if kind not in ("quiet", "whole") else "", "gone" if kind in ("gone", "silent", "alone", "store") else "power"
     die(how, ours); clients.stop(); [c.kill() for c in copies]
     if kind in ("silent", "stuck"): pool(os.environ["FAR"])
-    mended = come_back(how, ours, frozen); back = ready()
+    if kind == "store": mended = refused(ours); go_on(ours)
+    else: mended = come_back(how, ours, frozen)
+    back = ready()
     r = after(path) | dict(back_s=back, sound=sound(), behind_kib=left)
     print(kind, WITH if on else PLAIN, k, r, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|not served|sealed"), flush=True)
     if kind == "whole": r |= once_more(ours, path)
