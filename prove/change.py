@@ -32,7 +32,8 @@ def newer():
 
 def dies():
     """The server goes with all it had of its machines' disks, and boots again as an installed one does."""
-    kill_all(); host(f"systemctl kill -s KILL aftersync; systemctl stop {MINE}; rm -f {HOME}/closed"); forget(); host(f"rm -rf {LAYERS}/*"); other_boot()
+    kill_all(); host(f"systemctl kill -s KILL aftersync; systemctl stop {MINE}; rm -f {HOME}/closed"); host(f"rm -rf {LAYERS}/*"); other_boot()
+    if os.path.exists(OURS): forget()
 
 
 def round_(on, k, meanwhile=lambda: None):

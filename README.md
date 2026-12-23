@@ -65,10 +65,13 @@ How far plain virtax is behind, and so how much it loses, changes from death to 
 aftersync is for a server that runs virtax by itself, control and worker in one. It needs kernel 6.17, as virtax does.
 
 ```bash
-sudo ./install.sh            # what is built here, or the released program; machines keep running, connections stay open
-sudo aftersync status        # what waits now, and for which layer
-sudo ./install.sh remove     # all of it goes; machines and their disks are not touched
+sudo ./install.sh            # the program built in this checkout, or else the released one, checked by its SHA-256
+sudo aftersync status        # what is held now, and for which layer
+sudo aftersync off           # releases everything and takes the gates away, until `sudo aftersync on`
+sudo ./install.sh remove     # all of it goes, with the copies it set aside; machines and their disks are not touched
 ```
+
+To build it: `sudo apt install clang libbpf-dev libelf-dev zlib1g-dev`, then `cargo build --release`. Machines keep running and connections stay open while it is installed. Replies pause until what is already on its way is in the pool.
 
 ```text
 TAP              WAITING    OLDEST    WAITED      MEAN   LONGEST  DROPPED  WAITS FOR
@@ -83,9 +86,9 @@ It is one Rust program with its eBPF inside, and two systemd units.
 | aftersync's program is killed, or hangs | The gates are in the kernel and go on holding and releasing. systemd starts the program again, and it takes up the rest: placing new layers and keeping their order. |
 | The storage server restarts, or is killed | Machines keep running, as they do without aftersync. |
 | virtax is upgraded | `aftersync check` says whether the new version still writes the files we read. The installer asks it first and changes nothing if they do not fit. If the files ever hold writes that our eBPF program did not see, that machine's replies are held and the log says so. |
-| The pool stops answering | Machines run on, and their replies wait. After 10 s the log names the machine and how much it waits for. `aftersync off` releases everything. |
+| The pool stops answering | Machines run on, and their replies wait. After 10 s the log names the machine and how much it waits for. `aftersync off` releases everything at once. With or without aftersync, virtax itself makes a machine's writes wait once too much of them is on its way. |
 | aftersync cannot read or do something | It logs that once, tries again, and holds only the machine concerned. |
-| aftersync is installed, switched off or upgraded | A reply that was sent without a gate is as safe as on plain virtax. `aftersync status` says so until all of it is in the pool. |
+| aftersync is installed, switched off or upgraded | A reply that was sent without a gate is as safe as on plain virtax. `aftersync status` says so until all of it is in the pool, and names every machine that has no gate. |
 
 ## How it works
 
