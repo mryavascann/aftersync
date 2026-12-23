@@ -1,25 +1,18 @@
 #!/usr/bin/env bash
-# What the video is drawn from, recorded on a server that prove/node.sh has made a virtax node. Run as a user that may use sudo.
-#   record.sh silent-0 | alone-1 | gone-5   a death of the server, moment by moment, with a pool that many ms away
-#   record.sh terminal                    aftersync is installed, killed and removed in a terminal while clients add rows
+# Films what the video shows, on a screen that film/screen.sh gives this server. Run as a user that may use sudo.
+#   record.sh node     on a server that prove/node.sh has made a virtax node: aftersync is installed, killed and removed while
+#                      clients add rows; then the server dies with plain virtax, and with aftersync. Writes the rows as well
+#   record.sh silent-0 the same deaths on such a node without a screen, only the rows; the pool falls silent 3 s before the end,
+#                      and is that many ms away
+#   record.sh proof    on a server that has nothing on it: ./prove.sh short, from beginning to end
 set -euo pipefail
-mkdir -p out
-py() { sudo env FAR="$1" PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" PYTHONPATH=prove python3 "${@:2}"; }
-if [ "$1" != terminal ]; then
-  kind=${1%-*}; case $kind in silent) long=9 ;; alone) long=8 ;; *) long=5 ;; esac
-  py "${1#*-}" film/film.py "out/$1.json" "$kind" "$long"; exit
-fi
-py 1 film/under.py & under=$!
+cd "$(dirname "$0")/.."; mkdir -p out; rm -f /tmp/film-?.tsv /tmp/under.tsv
+if [ "$1" = proof ]; then exec bash film/screen.sh out/proof.mp4 "bash film/typed.sh ./prove.sh short"; fi
+root="sudo env PATH=$PATH VIRTAX_API=$VIRTAX_API VIRTAX_API_KEY=$VIRTAX_API_KEY PYTHONPATH=prove"
+if [[ "$1" = *-* ]]; then exec $root FAR="${1#*-}" python3 film/film.py "out/$1.json" "${1%-*}" 9; fi
+$root FAR="${FAR:-1}" python3 film/under.py > out/under.log 2>&1 & under=$!
 until [ -s /tmp/under.tsv ]; do sleep 1; kill -0 $under; done
-cat > /tmp/shown.sh <<'IN'
-say() { printf '\n$ %s\n' "$*"; sleep .6; "$@"; sleep 1; }
-say sudo ./install.sh
-say sudo aftersync status
-say sudo systemctl kill -s KILL aftersync
-say sudo aftersync status
-sleep 1.5
-say systemctl is-active aftersync
-say sudo ./install.sh remove
-IN
-COLUMNS=118 script -q -e --log-out out/terminal.out --log-timing out/terminal.tim -c "stty cols 118 rows 34; bash /tmp/shown.sh" >/dev/null
+bash film/screen.sh out/program.mp4 "bash film/typed.sh" "python3 film/watch.py /tmp/under.tsv" "$root python3 film/server.py"
 wait $under
+bash film/screen.sh out/deaths.mp4 "$root FAR=${FAR:-1} SCREEN=\$(tty) python3 film/film.py out/deaths.json silent 20 6 > out/deaths.log 2>&1" \
+  "python3 film/watch.py /tmp/film-0.tsv /tmp/film-1.tsv" "$root python3 film/server.py"
