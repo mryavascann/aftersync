@@ -1,0 +1,23 @@
+# What apps.py compares with: virtax's own worker, built from its source with the one function changed that flush-waits.py
+# names. It stays under virtax's licences, which are packed with it.
+name: flush-waits
+on: { push: { tags: ["flush-waits-*"] }, workflow_dispatch: {} }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: virtax's source and its tools
+        run: |
+          git clone -q --depth 1 -b v0.1.18 https://github.com/boxd-sh/virtax ~/src && cd ~/src
+          ./setup --release >/tmp/setup.log 2>&1 || { tail -40 /tmp/setup.log; exit 1; }
+      - name: build
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"; python3 prove/flush-waits.py ~/src; cd ~/src; git diff
+          cargo build --release --locked -p virtax-worker >/tmp/build.log 2>&1 || { tail -40 /tmp/build.log; exit 1; }
+          mkdir /tmp/worker && strip -o /tmp/worker/virtax-worker target/release/virtax-worker && cp -r LICENSE LICENSES NOTICE /tmp/worker/
+          git diff >/tmp/worker/changed.diff; ls -la /tmp/worker
+      - uses: actions/upload-artifact@v7
+        with: { name: worker-flush-waits, path: /tmp/worker, retention-days: 90 }

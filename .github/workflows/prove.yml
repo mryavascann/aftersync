@@ -39,7 +39,10 @@ jobs:
           sudo bash prove/far.sh make     # the pool has a disk of its own, which can be far away
           export VIRTAX_VERSION=${{ matrix.old }}; POOL_FILE=/var/lib/virtax-pool/pool.img POOL=20GiB WAN=1 bash prove/node.sh
       - if: contains(matrix.run, '/tmp/waits')
-        run: gh run download 51169918727 -n worker-flush-waits -D /tmp/waits && ls -la /tmp/waits
+        run: |
+          built=$(gh run list -w flush-waits.yml -s success -L 1 --json databaseId --jq '.[0].databaseId')
+          [ -n "$built" ] || { echo "run the workflow flush-waits first"; exit 1; }
+          gh run download "$built" -n worker-flush-waits -D /tmp/waits && ls -la /tmp/waits
         env: { GH_TOKEN: "${{ github.token }}" }
       - name: cut
         run: mkdir -p out && sudo env FAR=${{ matrix.far }} PATH=$PATH VIRTAX_API=$VIRTAX_API VIRTAX_API_KEY=$VIRTAX_API_KEY GITHUB_RUN_ID=$GITHUB_RUN_ID PYTHONPATH=prove python3 prove/${{ matrix.run }}
