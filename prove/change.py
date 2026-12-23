@@ -49,7 +49,8 @@ try:
         for what in ("told", "gone", "sound"): rec(f"two disks, the server and its disk gone, {name}: {what}", [r[what] for r in rs])
         if on:     # a third disk, that has something in it and is not written any more, does not keep the machine from being heard
             idle = vx("disk", "create", "1G", "--name", "idle")["id"]; vx("disk", "wait", idle, js=False); vx("machine", "plug", M, "block", "idle", idle)
-            ex(M, "sh", "-c", "for d in /dev/vd?; do grep -q \"^$d \" /proc/mounts || last=$d; done; dd if=/dev/urandom of=$last bs=1M count=32 conv=fsync")
+            ex(M, "sh", "-c", r"""for i in $(seq 60); do for d in /sys/block/vd*; do n=${d##*/}; grep -q "^/dev/$n" /proc/mounts || [ $(cat $d/size) != 2097152 ] || last=$n; done; [ -b "/dev/$last" ] && break; sleep .25; done
+                [ -b "/dev/$last" ] || { grep . /sys/block/*/size; ls -l /dev/vd*; cat /proc/mounts; exit 1; } >&2; dd if=/dev/urandom of=/dev/$last bs=1M count=32 conv=fsync""")
             r = round_(True, 9); time.sleep(5); rec("with a disk nobody writes to, the server and its disk gone, with aftersync", dict(told=r["told"], gone=r["gone"], a_client_is_answered_after_s=reached())); print(host(f"{OURS} status"))
 except Exception as e:
     traceback.print_exc(); rec("FAILED", repr(e)[:1500]); print(said(30), host(f"{OURS} status; vx machine list; systemctl --no-pager --plain list-units 'virtax*' 'aftersync*'; journalctl -u virtax-storage -u virtax-worker -u virtax-control -p warning -n 30 --no-pager -o cat | cut -c1-400"))

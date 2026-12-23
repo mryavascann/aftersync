@@ -383,15 +383,20 @@ impl Kernel {
             .collect()
     }
 
-    /// Says which layers are under the machine at this tap: what it says waits for all that is on its way in them. With more
-    /// than there is room for it says nothing at all any more, and that is an error.
+    /// Says which layers are under the machine at this tap: what it says waits for all that is on its way in them. With one
+    /// that cannot be watched it says nothing at all any more, and that is an error.
     pub fn scope(&self, tap: &str, layers: &[String]) -> anyhow::Result<()> {
         let side = self.side_of(index(tap)?).with_context(|| format!("no gate at {tap}"))?;
         let mut scope = RawScope { layers: layers.len() as u32, pad: 0, layer: [[0; NAME]; LAYERS] };
+        let mut named = Ok(());
         for (place, layer) in scope.layer.iter_mut().zip(layers) {
-            *place = name(layer)?;
+            match name(layer) {
+                Ok(name) => *place = name,
+                Err(error) => (named, scope.layers) = (Err(error), u32::MAX),
+            }
         }
         self.scopes.update(&side.to_ne_bytes(), bytes(&scope), MapFlags::ANY)?;
+        named?;
         ensure!(
             layers.len() <= LAYERS,
             "{} layers under one machine are not whole in the pool, and at most {LAYERS} can be watched: nothing it says leaves",
