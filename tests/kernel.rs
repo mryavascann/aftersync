@@ -1627,9 +1627,12 @@ fn that_the_pool_begins_to_have_a_large_layer_is_looked_for_closely() {
     let mut keeper = all_is_there(&records, &mut lab, &machine);
     lab.storage.write("lyr_a", 16384);
     records.list(&[("dsk_a", &[("lyr_a", "frozen", "no"), ("lyr_c", "live", "-")])]);
-    let upper = push(&lab.storage.0, "lyr_c", "virtax-push-lyr_c");
-    look(&mut keeper);
+    lab.storage.write("lyr_c", 8192);
     lab.storage.write("lyr_c", (64 << 20) + 8192);
+    look(&mut keeper);
+    let upper = push(&lab.storage.0, "lyr_c", "virtax-push-lyr_c");
+    std::thread::sleep(SOON);
+    look(&mut keeper);
     assert!(upper.try_recv().is_err(), "what was written before it is not in the pool");
     lab.storage.push("lyr_a", 16384);
     until(&mut keeper, "it may go to the pool", || upper.try_recv().ok());
