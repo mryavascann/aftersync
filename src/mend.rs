@@ -10,14 +10,27 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::files;
+
 /// How a layer that is not whole in the pool stands on this server's own disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Here {
-    /// It may be short: it is still written, or was not synced.
+    /// It may be short: it is still written, or was not synced. As far as we know the pool has nothing of it.
     Open,
+    /// It may be short as well, and the pool has the start of it.
+    Begun,
     /// Frozen, and synced since: all of it is here, whatever the pool has.
     Synced,
+    /// Something was said that hangs on what only this server has of it, and nobody brings that to the pool: its machine does
+    /// not run.
+    Left,
+}
+
+impl Here {
+    pub fn may_be_short(self) -> bool {
+        matches!(self, Self::Open | Self::Begun)
+    }
 }
 
 /// What has to be known after the server died. It is on the disk before a machine is let say anything that hangs on it.
@@ -39,6 +52,9 @@ pub enum Mended {
 
 /// Why nothing is set aside while [`Home::is_loose`].
 pub const LOOSE: &str = "machines spoke without a gate, and what is here is all there is of what they said";
+
+/// Why nothing is set aside from under a storage server that runs: aftersync was away as the server came up.
+pub const AT_WORK: &str = "the storage server is at work already, with what is here";
 
 pub fn boot() -> anyhow::Result<String> {
     Ok(std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?.trim().to_owned())
@@ -110,11 +126,12 @@ impl Home {
     }
 
     /// Before the storage server starts: sets aside what may be short. Run twice, it does the same as once. Afterwards the
-    /// layers may be written again, so that what was noted of the last shutdown holds no more.
-    pub fn mend(&self, layers: &Path, boot: &str) -> anyhow::Result<Mended> {
+    /// layers may be written again, so that what was noted of the last shutdown holds no more. With the storage server
+    /// `at_work` nothing is moved.
+    pub fn mend(&self, layers: &Path, boot: &str, at_work: bool) -> anyhow::Result<Mended> {
         let note = self.0.join("closed");
         let closed = note.exists();
-        let mended = self.set_aside(layers, boot, closed)?;
+        let mended = self.set_aside(layers, boot, closed, at_work)?;
         if closed {
             std::fs::remove_file(note)?;
             self.sync()?;
@@ -122,7 +139,7 @@ impl Home {
         Ok(mended)
     }
 
-    fn set_aside(&self, layers: &Path, boot: &str, closed: bool) -> anyhow::Result<Mended> {
+    fn set_aside(&self, layers: &Path, boot: &str, closed: bool, at_work: bool) -> anyhow::Result<Mended> {
         let Some(mut state) = self.state()? else {
             return Ok(Mended::Nothing("nothing was open"));
         };
@@ -131,6 +148,8 @@ impl Home {
         }
         let mended = if closed {
             Mended::Nothing("the server was shut down in order")
+        } else if at_work {
+            Mended::Nothing(AT_WORK)
         } else if self.is_loose() {
             Mended::Nothing(LOOSE)
         } else if state.layers.is_empty() && !layers.exists() {
@@ -170,8 +189,9 @@ impl Home {
             let Some(name) = layer.file_name().to_str().filter(|name| !name.starts_with('%')).map(str::to_owned) else {
                 continue;
             };
-            let short = match state.layers.get(&name) {
-                Some(here) => *here == Here::Open,
+            let here = state.layers.get(&name).copied();
+            let short = match here {
+                Some(here) => here.may_be_short(),
                 // Made in the moment before the server died: nobody had noted it yet, and nothing that hangs on it was said.
                 None => {
                     let made = layer.metadata()?;
@@ -179,7 +199,8 @@ impl Home {
                 }
             };
             if short && !is_record_alone(&layer.path())? {
-                set_aside(&layer.path(), &aside, &name)
+                let begun = here == Some(Here::Begun) || files::is_begun(&layer.path(), here.is_some())?;
+                set_aside(&layer.path(), &aside, &name, begun)
                     .with_context(|| format!("{} cannot be set aside", layer.path().display()))?;
                 moved.push(name);
             }
@@ -190,16 +211,17 @@ impl Home {
     }
 }
 
-/// Moves a layer away and leaves its record. By the record virtax knows that the layer was this server's, and reads what the
-/// pool has of it; without one, a frozen layer that the pool has nothing of is refused, and its machine does not start.
-fn set_aside(layer: &Path, aside: &Path, name: &str) -> anyhow::Result<()> {
+/// Moves a layer away. One that the pool has some of is read from there then. Of one that the pool may have nothing of the
+/// record is left, by which virtax knows that the layer was this server's: without it, a frozen layer that is nowhere is
+/// refused, and its machine does not start.
+fn set_aside(layer: &Path, aside: &Path, name: &str, begun: bool) -> anyhow::Result<()> {
     std::fs::create_dir_all(aside)?;
     // No layer's name has a dot in it, as the storage server spells them.
     let left = aside.join(format!("{name}{RECORD}"));
     let record = match std::fs::read(layer.join("layer")) {
-        Ok(record) => Some(record),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
+        Ok(record) if !begun => Some(files::without_files(&record, files::last(layer)?).unwrap_or(record)),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => None,
     };
     if let Some(record) = &record {
         std::fs::create_dir_all(&left)?;
@@ -235,22 +257,23 @@ fn is_record_alone(layer: &Path) -> anyhow::Result<bool> {
     Ok(files.next().transpose()?.is_some_and(|file| file.file_name() == "layer") && files.next().is_none())
 }
 
-/// Deletes what was set aside longer ago than that, and all but what the last death left.
+/// Deletes what was set aside longer ago than that.
 pub fn tidy(layers: &Path, lasts: Duration) -> anyhow::Result<()> {
     let deaths = match std::fs::read_dir(aside(layers)) {
         Ok(deaths) => deaths,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
-    let mut deaths = deaths
-        .map(|death| death.and_then(|death| Ok((death.metadata()?.modified()?, death.path()))))
-        .collect::<Result<Vec<_>, _>>()?;
-    deaths.sort();
-    let last = deaths.pop_if(|(when, _)| when.elapsed().unwrap_or_default() < lasts);
-    for (_, death) in deaths {
-        std::fs::remove_dir_all(&death).with_context(|| death.display().to_string())?;
+    let mut kept = 0;
+    for death in deaths {
+        let death = death?;
+        if death.metadata()?.modified()?.elapsed().unwrap_or_default() < lasts {
+            kept += 1;
+        } else {
+            std::fs::remove_dir_all(death.path()).with_context(|| death.path().display().to_string())?;
+        }
     }
-    if last.is_none() {
+    if kept == 0 {
         std::fs::remove_dir(aside(layers))?;
     }
     Ok(())
@@ -343,12 +366,15 @@ mod tests {
         moment();
         std::fs::create_dir_all(server.layers.join("lyr_newborn")).unwrap();
         assert_eq!(
-            server.home.mend(&server.layers, "two").unwrap(),
+            server.home.mend(&server.layers, "two", false).unwrap(),
             Mended::SetAside(["lyr_live", "lyr_newborn", "lyr_other"].map(str::to_owned).to_vec())
         );
         assert_eq!(server.here(), ["%held", "lyr_frozen", "lyr_image"]);
         assert_eq!(std::fs::read(server.at.join("aftersync-aside/one/lyr_live/0")).unwrap(), b"lyr_live");
-        assert_eq!(server.home.mend(&server.layers, "two").unwrap(), Mended::Nothing("the server has not been down"));
+        assert_eq!(
+            server.home.mend(&server.layers, "two", false).unwrap(),
+            Mended::Nothing("the server has not been down")
+        );
     }
 
     #[test]
@@ -357,27 +383,64 @@ mod tests {
         for (layer, _) in LAYERS {
             std::fs::remove_dir_all(server.layers.join(layer)).unwrap();
         }
-        let mended = server.home.mend(&server.layers, "two").unwrap();
+        let mended = server.home.mend(&server.layers, "two", false).unwrap();
         assert_eq!(mended, Mended::Nothing("the server died, and nothing is left here of what was being written"));
         assert!(!server.at.join("aftersync-aside").exists());
     }
 
-    /// Virtax reads a layer from the pool when its record says that this server had it. Without one, a frozen layer that the
-    /// pool has nothing of is refused, and its machine does not start.
+    /// Without a record, a frozen layer that the pool has nothing of is refused, and its machine does not start. With one, a
+    /// layer that the pool has whole is looked for in files that are not here.
     #[test]
-    fn a_layer_that_was_set_aside_leaves_its_record() {
-        let server = Server::new("record", &LAYERS);
-        for layer in ["lyr_live", "lyr_frozen"] {
-            std::fs::write(server.layers.join(layer).join("layer"), layer).unwrap();
+    fn a_layer_that_the_pool_may_have_nothing_of_leaves_its_record() {
+        let layers = [
+            ("lyr_begun", Here::Begun),
+            ("lyr_marked", Here::Open),
+            ("lyr_nowhere", Here::Open),
+            ("lyr_synced", Here::Synced),
+            ("lyr_two", Here::Open),
+        ];
+        let server = Server::new("record", &layers);
+        for (layer, _) in layers {
+            std::fs::write(server.layers.join(layer).join("layer"), files::tests::record(0)).unwrap();
         }
-        server.home.mend(&server.layers, "two").unwrap();
-        assert_eq!(server.here(), ["lyr_frozen", "lyr_live"], "the third had no record of its own");
+        std::fs::write(server.layers.join("lyr_two/1"), "more").unwrap();
+        let mark = [b"VXPU\x01\0\0\0tagtagta".as_slice(), &8192u64.to_le_bytes()].concat();
+        std::fs::write(server.layers.join("lyr_marked/pushed"), mark).unwrap();
+        server.home.mend(&server.layers, "two", false).unwrap();
+        assert_eq!(server.here(), ["lyr_nowhere", "lyr_synced", "lyr_two"]);
         let files =
             |at: PathBuf| std::fs::read_dir(at).unwrap().map(|file| file.unwrap().file_name()).collect::<Vec<_>>();
-        assert_eq!(files(server.layers.join("lyr_live")), ["layer"]);
-        assert_eq!(std::fs::read(server.layers.join("lyr_live/layer")).unwrap(), b"lyr_live");
-        assert_eq!(files(server.at.join("aftersync-aside/one/lyr_live")).len(), 2, "what was there is kept whole");
-        assert_eq!(files(server.at.join("aftersync-aside/one")).len(), 2);
+        for (layer, own) in [("lyr_nowhere", files::SEGMENT), ("lyr_two", 0)] {
+            assert_eq!(files(server.layers.join(layer)), ["layer"]);
+            assert_eq!(std::fs::read(server.layers.join(layer).join("layer")).unwrap(), files::tests::record(own));
+        }
+        assert_eq!(files(server.at.join("aftersync-aside/one")).len(), 4);
+        assert_eq!(files(server.at.join("aftersync-aside/one/lyr_two")).len(), 3, "what was there is kept whole");
+
+        // It was opened and written since, and the pool still has nothing of it.
+        std::fs::write(server.layers.join("lyr_nowhere/1"), "since").unwrap();
+        server.home.tighten().unwrap();
+        server.home.mend(&server.layers, "three", false).unwrap();
+        assert_eq!(files(server.layers.join("lyr_nowhere")), ["layer"]);
+        assert!(server.at.join("aftersync-aside/two/lyr_nowhere/1").exists());
+    }
+
+    #[test]
+    fn what_a_stopped_machine_left_here_stays() {
+        let server = Server::new("left", &[("lyr_live", Here::Open), ("lyr_stopped", Here::Left)]);
+        let mended = server.home.mend(&server.layers, "two", false).unwrap();
+        assert_eq!(mended, Mended::SetAside(vec!["lyr_live".to_owned()]));
+        assert_eq!(server.here(), ["lyr_stopped"]);
+    }
+
+    /// The units were switched off as the server went down and came up, and are there again now.
+    #[test]
+    fn nothing_is_taken_from_a_storage_server_that_runs() {
+        let server = Server::new("atwork", &LAYERS);
+        assert_eq!(server.home.mend(&server.layers, "two", true).unwrap(), Mended::Nothing(AT_WORK));
+        assert_eq!(server.here(), ["lyr_frozen", "lyr_live", "lyr_other"]);
+        assert!(server.home.is_loose(), "machines may have spoken since");
+        assert_eq!(server.home.state().unwrap().unwrap().boot, "two");
     }
 
     #[test]
@@ -388,7 +451,7 @@ mod tests {
         std::fs::create_dir_all(aside.join("lyr_live.record")).unwrap();
         std::fs::write(aside.join("lyr_live.record/layer"), "record").unwrap();
         std::fs::rename(server.layers.join("lyr_live"), aside.join("lyr_live")).unwrap();
-        server.home.mend(&server.layers, "two").unwrap();
+        server.home.mend(&server.layers, "two", false).unwrap();
         assert_eq!(std::fs::read(server.layers.join("lyr_live/layer")).unwrap(), b"record");
         assert_eq!(std::fs::read(aside.join("lyr_live/0")).unwrap(), b"lyr_live");
     }
@@ -398,30 +461,30 @@ mod tests {
     fn nothing_is_set_aside_when_a_machine_spoke_without_a_gate() {
         let server = Server::new("loose", &LAYERS);
         server.home.loosen().unwrap();
-        assert_eq!(server.home.mend(&server.layers, "two").unwrap(), Mended::Nothing(LOOSE));
+        assert_eq!(server.home.mend(&server.layers, "two", false).unwrap(), Mended::Nothing(LOOSE));
         assert_eq!(server.here(), ["lyr_frozen", "lyr_live", "lyr_other"]);
         assert!(server.home.is_loose(), "it stays so until the gates stand");
         server.home.tighten().unwrap();
         server.home.tighten().unwrap();
-        assert!(matches!(server.home.mend(&server.layers, "three").unwrap(), Mended::SetAside(_)));
+        assert!(matches!(server.home.mend(&server.layers, "three", false).unwrap(), Mended::SetAside(_)));
         assert!(server.home.is_loose(), "the server came up, and no gate stands yet");
-        assert_eq!(server.home.mend(&server.layers, "four").unwrap(), Mended::Nothing(LOOSE));
+        assert_eq!(server.home.mend(&server.layers, "four", false).unwrap(), Mended::Nothing(LOOSE));
     }
 
     #[test]
     fn a_disk_that_is_not_mounted_yet_is_not_taken_for_an_empty_one() {
         let server = Server::new("unmounted", &LAYERS);
         std::fs::rename(&server.layers, server.at.join("elsewhere")).unwrap();
-        let error = format!("{:#}", server.home.mend(&server.layers, "two").unwrap_err());
+        let error = format!("{:#}", server.home.mend(&server.layers, "two", false).unwrap_err());
         assert!(error.contains("open.json"), "it says what to do: {error}");
         std::fs::rename(server.at.join("elsewhere"), &server.layers).unwrap();
-        assert!(matches!(server.home.mend(&server.layers, "two").unwrap(), Mended::SetAside(_)));
+        assert!(matches!(server.home.mend(&server.layers, "two", false).unwrap(), Mended::SetAside(_)));
     }
 
     #[test]
     fn what_was_set_aside_is_kept_for_a_while_and_no_longer() {
         let server = Server::new("tidy", &LAYERS);
-        server.home.mend(&server.layers, "two").unwrap();
+        server.home.mend(&server.layers, "two", false).unwrap();
         tidy(&server.layers, Duration::from_secs(60)).unwrap();
         assert!(server.at.join("aftersync-aside/one/lyr_live/0").exists());
         std::thread::sleep(Duration::from_millis(20));
@@ -436,7 +499,10 @@ mod tests {
         // It died after the first move, before it could note that it was done.
         std::fs::create_dir_all(server.at.join("aftersync-aside/one")).unwrap();
         std::fs::rename(server.layers.join("lyr_live"), server.at.join("aftersync-aside/one/lyr_live")).unwrap();
-        assert_eq!(server.home.mend(&server.layers, "three").unwrap(), Mended::SetAside(vec!["lyr_other".to_owned()]));
+        assert_eq!(
+            server.home.mend(&server.layers, "three", false).unwrap(),
+            Mended::SetAside(vec!["lyr_other".to_owned()])
+        );
         assert!(server.at.join("aftersync-aside/one/lyr_live/0").exists());
     }
 
@@ -446,7 +512,7 @@ mod tests {
         let before = server.at.join("aftersync-aside/one/lyr_live");
         std::fs::create_dir_all(&before).unwrap();
         std::fs::write(before.join("0"), "before").unwrap();
-        let mended = server.home.mend(&server.layers, "two").unwrap();
+        let mended = server.home.mend(&server.layers, "two", false).unwrap();
         assert_eq!(mended, Mended::SetAside(["lyr_live", "lyr_other"].map(str::to_owned).to_vec()));
         assert_eq!(std::fs::read(before.join("0")).unwrap(), b"before");
         assert_eq!(std::fs::read(server.at.join("aftersync-aside/one/lyr_live.1/0")).unwrap(), b"lyr_live");
@@ -456,19 +522,25 @@ mod tests {
     #[test]
     fn a_second_death_sets_aside_what_was_opened_since() {
         let server = Server::new("again", &LAYERS);
-        server.home.mend(&server.layers, "two").unwrap();
+        server.home.mend(&server.layers, "two", false).unwrap();
         std::fs::create_dir_all(server.layers.join("lyr_live")).unwrap();
         server.home.tighten().unwrap();
-        assert_eq!(server.home.mend(&server.layers, "three").unwrap(), Mended::SetAside(vec!["lyr_live".to_owned()]));
+        assert_eq!(
+            server.home.mend(&server.layers, "three", false).unwrap(),
+            Mended::SetAside(vec!["lyr_live".to_owned()])
+        );
         tidy(&server.layers, Duration::from_secs(60)).unwrap();
-        assert!(!server.at.join("aftersync-aside/one").exists(), "only the last ones are kept");
+        assert!(server.at.join("aftersync-aside/one/lyr_live").exists(), "neither has been there for long");
         assert!(server.at.join("aftersync-aside/two/lyr_live").exists());
     }
 
     #[test]
     fn nothing_is_touched_when_only_the_storage_server_was_started_again() {
         let server = Server::new("same", &LAYERS);
-        assert_eq!(server.home.mend(&server.layers, "one").unwrap(), Mended::Nothing("the server has not been down"));
+        assert_eq!(
+            server.home.mend(&server.layers, "one", false).unwrap(),
+            Mended::Nothing("the server has not been down")
+        );
         assert_eq!(server.here(), ["lyr_frozen", "lyr_live", "lyr_other"]);
     }
 
@@ -477,11 +549,11 @@ mod tests {
         let server = Server::new("closed", &LAYERS);
         server.home.close(&server.layers).unwrap();
         assert_eq!(
-            server.home.mend(&server.layers, "two").unwrap(),
+            server.home.mend(&server.layers, "two", false).unwrap(),
             Mended::Nothing("the server was shut down in order")
         );
         assert_eq!(server.here(), ["lyr_frozen", "lyr_live", "lyr_other"]);
         server.home.tighten().unwrap();
-        assert!(matches!(server.home.mend(&server.layers, "three").unwrap(), Mended::SetAside(_)));
+        assert!(matches!(server.home.mend(&server.layers, "three", false).unwrap(), Mended::SetAside(_)));
     }
 }

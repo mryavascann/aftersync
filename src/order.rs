@@ -153,6 +153,12 @@ impl Order {
         Ok(())
     }
 
+    /// Has what a layer's pushes wait for now go on, and nothing that they ask for later.
+    pub fn let_by(&self, name: &str) -> anyhow::Result<()> {
+        let kept = self.0.layer().pushes.remove(name).unwrap_or_default();
+        self.0.allow(&kept)
+    }
+
     /// Has a layer that was there before us wait as well. The kernel decides that as a file is opened: those the storage
     /// server had open by then it goes on reading without asking.
     pub fn watch(&self, name: &str) -> anyhow::Result<()> {
@@ -239,7 +245,10 @@ impl Shared {
             if beaten.is_none_or(|at| at.elapsed() >= BEAT / 2)
                 && self.alive.lock().unwrap_or_else(PoisonError::into_inner).elapsed() < HUNG
             {
-                systemd::tell("WATCHDOG=1")?;
+                // Without it systemd ends us; without us nobody would answer.
+                if let Err(error) = systemd::tell("WATCHDOG=1") {
+                    eprintln!("no sign of life: {error:#}");
+                }
                 beaten = Some(Instant::now());
             }
             let mut ready = libc::pollfd { fd: self.group.as_raw_fd(), events: libc::POLLIN, revents: 0 };

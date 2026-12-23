@@ -119,6 +119,8 @@ extern struct bpf_list_node *bpf_list_front(struct bpf_list_head *head) __ksym;
 extern void bpf_kfree_skb(struct sk_buff *skb) __ksym;
 extern void bpf_qdisc_skb_drop(struct sk_buff *skb, struct bpf_sk_buff_ptr *to_free) __ksym;
 extern void bpf_qdisc_bstats_update(struct Qdisc *sch, const struct sk_buff *skb) __ksym;
+extern void bpf_preempt_disable(void) __ksym;
+extern void bpf_preempt_enable(void) __ksym;
 extern void bpf_qdisc_watchdog_schedule(struct Qdisc *sch, __u64 expire, __u64 delta_ns) __ksym;
 
 #define frame_of(n) ((struct frame *)((void *)(n) - __builtin_offsetof(struct frame, node)))
@@ -254,8 +256,7 @@ static __always_inline struct layer *stranger(struct host *h, const char *name)
 
 struct pushed { char magic[4]; __u32 version; __u64 tag, through; };
 
-SEC("fexit/vfs_write")
-int BPF_PROG(wrote, struct file *file, const char *buf, size_t count, long long *pos, long ret)
+static __always_inline void saw(struct file *file, const char *buf, long long *pos, long ret)
 {
 	char own[16] = {}, name[NAME] = {}, comm[16] = {};
 	struct dentry *entry, *directory;
@@ -268,41 +269,61 @@ int BPF_PROG(wrote, struct file *file, const char *buf, size_t count, long long 
 	int i;
 
 	if (!h || ret <= 0)
-		return 0;
+		return;
 	entry = file->f_path.dentry;
 	directory = entry->d_parent;
 	home = directory->d_parent->d_inode;
 	if (!home || home->i_ino != h->directory || home->i_sb->s_dev != h->device)
-		return 0;
+		return;
 	bpf_probe_read_kernel_str(own, sizeof(own), entry->d_name.name);
 	bpf_probe_read_kernel_str(name, sizeof(name), directory->d_name.name);
 	epoch = READ_ONCE(h->epoch);
 
 	if (!bpf_strncmp(own, sizeof("pushed.new"), "pushed.new")) {
 		if (bpf_probe_read_user(&pushed, sizeof(pushed), buf) || bpf_strncmp(pushed.magic, 4, "VXPU"))
-			return 0;
+			return;
 		l = bpf_map_lookup_elem(&layers, name);
 		if (!l)
 			l = stranger(h, name);
 		if (l && note_durable(l, pushed.through) && READ_ONCE(l->known))
 			__sync_fetch_and_add(&h->blind, 1);
-		return 0;
+		return;
 	}
 	for (i = 0; i < sizeof(own) && own[i]; i++) {
 		if (own[i] < '0' || own[i] > '9')
-			return 0;
+			return;
 		ordinal = ordinal * 10 + own[i] - '0';
 	}
 	/* What these threads write came from the pool. */
 	bpf_get_current_comm(comm, sizeof(comm));
 	if (!i || !bpf_strncmp(comm, 13, "virtax-chunks"))
-		return 0;
+		return;
 	l = bpf_map_lookup_elem(&layers, name);
 	if (!l)
 		l = stranger(h, name);
 	bpf_probe_read_kernel(&end, sizeof(end), pos);
 	if (l)
 		note_written(l, ordinal * SEGMENT + end, epoch);
+}
+
+/* The kernel does not begin a program on a processor where it has been cut into and is not done: a write that ends just then
+ * goes by unseen. So it is not cut into, but for a few instructions, and there are two of it, one after the other: what the
+ * first missed the second sees. To see a write twice changes nothing. */
+SEC("fexit/vfs_write")
+int BPF_PROG(wrote, struct file *file, const char *buf, size_t count, long long *pos, long ret)
+{
+	bpf_preempt_disable();
+	saw(file, buf, pos, ret);
+	bpf_preempt_enable();
+	return 0;
+}
+
+SEC("fexit/vfs_write")
+int BPF_PROG(wrote_again, struct file *file, const char *buf, size_t count, long long *pos, long ret)
+{
+	bpf_preempt_disable();
+	saw(file, buf, pos, ret);
+	bpf_preempt_enable();
 	return 0;
 }
 

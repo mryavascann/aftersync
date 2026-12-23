@@ -14,7 +14,7 @@ mod linux {
 
     use aftersync::check;
     use aftersync::keep::{self, Keeper, Places};
-    use aftersync::kernel::{Kernel, UNSEEN};
+    use aftersync::kernel::{Kernel, UNNOTED, UNSEEN};
     use aftersync::mend::{self, Home, Mended};
     use anyhow::Context;
     use clap::{Parser, Subcommand};
@@ -71,7 +71,12 @@ mod linux {
         };
         match flags.command {
             Command::Run => {
-                keep::run(Keeper::new(Kernel::up(&flags.pins, &flags.layers)?, places, Home::new(&flags.home)?)?)
+                let home = Home::new(&flags.home)?;
+                // What is there is taken away before anything new stands, and nothing new may ever.
+                if Kernel::going_on(&flags.pins, &flags.layers)?.is_none() {
+                    home.loosen()?;
+                }
+                keep::run(Keeper::new(Kernel::up(&flags.pins, &flags.layers)?, places, home)?)
             }
             Command::Check => {
                 println!("this virtax fits. {}", check::check(&places).context("this virtax does not fit")?);
@@ -85,9 +90,16 @@ mod linux {
                 status(&kernel)?;
                 if flags.home.exists() && Home::new(&flags.home)?.is_loose() {
                     println!(
-                        "what was said before the gates stood is still on its way to the pool: until it is there, a power cut \
-                         leaves what it leaves without aftersync"
+                        "not all that machines said before their gates stood is in the pool yet: until it is, a power cut leaves \
+                         what it leaves without aftersync"
                     );
+                    for layer in kernel.layers()?.iter().filter(|layer| layer.written > layer.durable) {
+                        println!(
+                            "  on its way: {}, {} KiB",
+                            layer.name,
+                            (layer.written - layer.durable).div_ceil(1024)
+                        );
+                    }
                 }
                 Ok(())
             }
@@ -100,7 +112,11 @@ mod linux {
                 Kernel::off(&flags.pins)
             }
             Command::Mend => {
-                match Home::new(&flags.home)?.mend(&flags.layers, &mend::boot()?)? {
+                let at_work = std::process::Command::new("systemctl")
+                    .args(["is-active", "--quiet", "virtax-storage.service"])
+                    .status()
+                    .is_ok_and(|status| status.success());
+                match Home::new(&flags.home)?.mend(&flags.layers, &mend::boot()?, at_work)? {
                     Mended::Nothing(why) => println!("nothing to mend: {why}"),
                     Mended::SetAside(layers) => {
                         println!(
@@ -127,6 +143,9 @@ mod linux {
                 None => "not told yet: nothing leaves".to_owned(),
                 Some(names) if names.iter().any(|name| name == UNSEEN) => {
                     "this virtax writes in a way this build does not see: nothing leaves".to_owned()
+                }
+                Some(names) if names.iter().any(|name| name == UNNOTED) => {
+                    "a layer could not be noted as open, the log says why: nothing leaves".to_owned()
                 }
                 Some(names) => {
                     let on_its_way: Vec<String> = layers

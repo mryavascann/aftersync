@@ -27,27 +27,32 @@ pub fn directory(layers: &Path, layer: &str) -> PathBuf {
 }
 
 /// The first block of a log, and of what is written to one that was opened from the pool, holds nothing of the machine's.
-const HEAD: u64 = 4096;
+pub const HEAD: u64 = 4096;
 
 /// Where the log ends here and how much of it the pool has, in bytes of the log.
 pub fn found(directory: &Path) -> anyhow::Result<(u64, u64)> {
+    let (own, pushed) = marks(directory)?;
+    Ok((written(directory, own)?, pushed.max(own.saturating_add(HEAD))))
+}
+
+/// Where this server's own part of the log begins, and how much of the log the storage server has marked as in the pool.
+fn marks(directory: &Path) -> anyhow::Result<(u64, u64)> {
     let own = read(&directory.join("layer"))?.and_then(|record| begins(&record)).unwrap_or(0);
     let pushed = read(&directory.join("pushed"))?.and_then(|mark| through(&mark)).unwrap_or(0);
-    Ok((written(directory, own)?, pushed.max(own + HEAD)))
+    Ok((own, pushed))
+}
+
+/// Whether the pool has some of a layer, as far as its files say. That it was opened from the pool says so as well, unless it
+/// is one whose record we left ([`without_files`]).
+pub fn is_begun(directory: &Path, ours: bool) -> anyhow::Result<bool> {
+    let (own, pushed) = marks(directory)?;
+    Ok(pushed > own.saturating_add(HEAD) || (own > 0 && !ours))
 }
 
 /// A log is a row of files of one size, named by number and made full size at once: what was written ends where the last
 /// one's data ends. What is in the files before `own` was read back from the pool.
 fn written(directory: &Path, own: u64) -> anyhow::Result<u64> {
-    let entries = match std::fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => return Err(error).with_context(|| directory.display().to_string()),
-    };
-    let mut ordinals = Vec::new();
-    for entry in entries {
-        ordinals.extend(entry?.file_name().to_str().and_then(|name| name.parse::<u64>().ok()));
-    }
+    let mut ordinals = ordinals(directory)?;
     ordinals.sort_unstable();
     for ordinal in ordinals.into_iter().rev() {
         let at = directory.join(ordinal.to_string());
@@ -105,6 +110,46 @@ pub fn begins(record: &[u8]) -> Option<u64> {
     record.starts_with(b"VXLL\x01\0").then(|| u64::from_le_bytes(from))
 }
 
+/// The record to leave of a layer whose files are taken away, when nothing is known to be in the pool of it: this server's own
+/// part begins behind the first file. Then virtax reads what the pool has, be it nothing, some of it or all, and does not look
+/// here for what is gone. None when the record says something else already, or when there was more than one file: then the pool
+/// would lack two in a row, and virtax takes that for the end of a log.
+pub fn without_files(record: &[u8], last: Option<u64>) -> Option<Vec<u8>> {
+    let (body, sum) = record.split_at_checked(record.len().checked_sub(4)?)?;
+    let segment: [u8; 8] = body.get(8..16)?.try_into().ok()?;
+    if begins(record) != Some(0) || last.unwrap_or(0) > 0 || crc32c(body).to_le_bytes() != sum {
+        return None;
+    }
+    let mut body = body.to_vec();
+    body[24..32].copy_from_slice(&segment);
+    let sum = crc32c(&body);
+    Some([body, sum.to_le_bytes().to_vec()].concat())
+}
+
+/// The sum virtax's records end with.
+fn crc32c(bytes: &[u8]) -> u32 {
+    let step = |sum: u32, _| (sum >> 1) ^ (0x82f6_3b78 & (sum & 1).wrapping_neg());
+    !bytes.iter().fold(!0, |sum, byte| (0..8).fold(sum ^ u32::from(*byte), step))
+}
+
+/// The number of the last file of a log that is here.
+pub fn last(directory: &Path) -> anyhow::Result<Option<u64>> {
+    Ok(ordinals(directory)?.into_iter().max())
+}
+
+fn ordinals(directory: &Path) -> anyhow::Result<Vec<u64>> {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).with_context(|| directory.display().to_string()),
+    };
+    let mut ordinals = Vec::new();
+    for entry in entries {
+        ordinals.extend(entry?.file_name().to_str().and_then(|name| name.parse::<u64>().ok()));
+    }
+    Ok(ordinals)
+}
+
 /// How much of the log the pool has, by what the storage server's own mark says; None when it is not a mark we know.
 pub fn through(mark: &[u8]) -> Option<u64> {
     let through = mark.get(16..24)?.try_into().ok()?;
@@ -112,7 +157,7 @@ pub fn through(mark: &[u8]) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::os::unix::fs::FileExt;
 
     use super::*;
@@ -146,12 +191,57 @@ mod tests {
         assert_eq!(found(&at).unwrap().1, 7777);
 
         // Opened from the pool, with two files of it read back.
-        let record =
-            |own: u64| [b"VXLL\x01\0\x05\0".as_slice(), &[0; 16], &own.to_le_bytes(), b"lyr_a\0\0\0\0"].concat();
         std::fs::write(at.join("layer"), record(2 << 20)).unwrap();
         assert_eq!(found(&at).unwrap(), (0, (2 << 20) + HEAD));
         write(2, 4096);
         assert_eq!(found(&at).unwrap(), ((2 << 20) + 8192, (2 << 20) + HEAD));
+        std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    /// A record as virtax 0.1.18 writes it.
+    pub fn record(own: u64) -> Vec<u8> {
+        let mut record = b"VXLL\x01\0\x05\0".to_vec();
+        for number in [SEGMENT, 4 << 20, own] {
+            record.extend(number.to_le_bytes());
+        }
+        record.extend(b"lyr_a");
+        record.extend(crc32c(&record).to_le_bytes());
+        record
+    }
+
+    #[test]
+    fn a_record_without_its_files_says_that_what_was_in_them_is_not_here() {
+        assert_eq!(crc32c(b"123456789"), 0xe306_9283, "as the sum's own standard has it");
+        assert_eq!(without_files(&record(0), Some(0)), Some(record(SEGMENT)));
+        assert_eq!(without_files(&record(0), None), Some(record(SEGMENT)));
+        assert_eq!(without_files(&record(0), Some(1)), None, "virtax would not find what is written to it later");
+        assert_eq!(without_files(&record(SEGMENT), Some(1)), None, "it was left by us before");
+        let mut torn = record(0);
+        torn[33] = b'x';
+        assert_eq!(without_files(&torn, None), None, "no sum of ours makes it whole");
+        assert_eq!(without_files(b"VXL", None), None);
+    }
+
+    #[test]
+    fn whether_the_pool_has_some_of_a_layer_is_read_from_its_marks() {
+        let at = std::env::temp_dir().join(format!("aftersync-begun-{}", std::process::id()));
+        std::fs::create_dir_all(&at).unwrap();
+        let pushed = |through: u64| {
+            let mark = [b"VXPU\x01\0\0\0tagtagta".as_slice(), &through.to_le_bytes(), &[0; 64]].concat();
+            std::fs::write(at.join("pushed"), mark).unwrap();
+        };
+        let begun = || [true, false].map(|ours| is_begun(&at, ours).unwrap());
+        assert_eq!(begun(), [false, false]);
+        pushed(HEAD);
+        assert_eq!(begun(), [false, false], "an empty log has a first block");
+        pushed(HEAD + 512);
+        assert_eq!(begun(), [true, true]);
+        std::fs::write(at.join("layer"), record(SEGMENT)).unwrap();
+        assert_eq!(begun(), [false, true], "the pool had it before, or it is a record we left");
+        pushed(SEGMENT + 8192);
+        assert_eq!(begun(), [true, true]);
+        std::fs::write(at.join("layer"), record(u64::MAX)).unwrap();
+        assert_eq!(found(&at).unwrap(), (0, u64::MAX), "all of it is in the pool");
         std::fs::remove_dir_all(&at).unwrap();
     }
 

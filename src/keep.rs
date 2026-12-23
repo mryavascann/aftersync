@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow, ensure};
 
 use crate::files;
-use crate::kernel::{Kernel, UNSEEN};
+use crate::kernel::{Kernel, UNNOTED, UNSEEN};
 use crate::mend::{self, Here, Home, State};
 use crate::order::Order;
 use crate::systemd;
@@ -38,7 +38,12 @@ const APART: u64 = 1 << 20;
 const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 const TIDY: Duration = Duration::from_secs(60 * 60);
 
-/// What is not tried in every pass, by what is told when it went wrong.
+/// What else is told of when it goes wrong.
+const OPEN: &str = "the note of which layers are open";
+const NOTES: &str = "the note of how the open layers do";
+
+/// And what is not tried in every pass.
+const FILES: &str = "what the layers' files say";
 const LISTING: &str = "the list of the disks' layers";
 const SYNC: &str = "a frozen layer on this server's disk";
 
@@ -127,9 +132,10 @@ pub struct Keeper {
     /// What went wrong when it was last tried, by what it was about; and what was tried in this pass.
     wrong: BTreeMap<String, String>,
     tried: BTreeSet<String>,
-    /// Since when a push waits for one before it, and since when each does.
+    /// Since when a push waits for one before it; and since when each does of a layer that no list has, and whether that was
+    /// too long.
     held_up: Option<Instant>,
-    asked: BTreeMap<String, Instant>,
+    asked: BTreeMap<String, (Instant, bool)>,
     syncing: Option<Sync>,
     /// How much was written to frozen layers, and since when it is no more; and to those synced, when they were.
     resting: BTreeMap<String, (u64, Instant)>,
@@ -137,11 +143,17 @@ pub struct Keeper {
     /// Whether machines spoke without a gate, and how much of each layer has to be in the pool until all they said is.
     loose: bool,
     owed: Option<BTreeMap<String, u64>>,
+    /// The same of layers whose machine does not run ([`Here::Left`]).
+    left: BTreeMap<String, u64>,
     /// When the layers' files were read last; those that had more in them than was seen being written, and those that still
     /// had when they were read again.
     checked: Instant,
     ahead: BTreeMap<String, u64>,
     unseen: BTreeSet<String>,
+    /// Layers that could not be noted as open. Their machines are silent until they are.
+    unnoted: BTreeSet<String>,
+    /// Since when something needs a list that has more than the last one.
+    wanting: Option<Instant>,
     tidied: Option<Instant>,
 }
 
@@ -228,8 +240,15 @@ impl Keeper {
         if ungated || kernel.gated().is_empty() {
             home.loosen()?;
         }
+        let known = before.boot == boot;
         let state = State { boot, layers: before.layers };
-        home.keep(&state)?;
+        if !known {
+            home.keep(&state)?;
+        }
+        let written: BTreeMap<String, u64> =
+            kernel.layers()?.into_iter().map(|layer| (layer.name, layer.written)).collect();
+        let left = state.layers.iter().filter(|(_, here)| **here == Here::Left);
+        let left = left.map(|(name, _)| (name.clone(), written.get(name).copied().unwrap_or(u64::MAX))).collect();
         Ok(Self {
             running: if kernel.gated().is_empty() { taps.into_values().collect() } else { BTreeSet::new() },
             loose: home.is_loose(),
@@ -254,9 +273,12 @@ impl Keeper {
             resting: BTreeMap::new(),
             synced: BTreeMap::new(),
             owed: None,
+            left,
             checked: Instant::now(),
             ahead: BTreeMap::new(),
             unseen: BTreeSet::new(),
+            unnoted: BTreeSet::new(),
+            wanting: None,
             tidied: None,
         })
     }
@@ -286,22 +308,34 @@ impl Keeper {
         self.sealed.extend(under(&asking, &self.disks));
         let scoped: BTreeMap<String, Option<Vec<String>>> =
             self.kernel.gates()?.into_iter().map(|gate| (gate.tap, gate.layers)).collect();
-        self.check_seen()?;
+        if self.checked.elapsed() >= CHECK {
+            let checked = self.check_seen();
+            self.told(FILES, checked);
+        }
         let (untold, unplaced) = self.tell(&scoped)?;
         let open = untold | self.meet(&unplaced)?;
         self.order.meet(recorded.iter().chain(waited.iter().filter(|name| new.contains(*name))).cloned().collect())?;
-        let mut nobodys: BTreeSet<String> =
+        let nobodys: BTreeSet<String> =
             waited.into_iter().filter(|name| !recorded.contains(name) && self.is_nobodys(name)).collect();
-        self.asked.retain(|name, _| asking.contains(name));
-        for name in asking.iter().filter(|name| !recorded.contains(*name)) {
-            if self.asked.entry(name.clone()).or_insert_with(Instant::now).elapsed() > UNLISTED {
-                eprintln!("{name}: no list has this layer; it goes to the pool, whatever is under it");
-                nobodys.insert(name.clone());
+        // One that waited in vain is not waited for again, until a list has it and says what is under it.
+        self.asked.retain(|name, (_, late)| !recorded.contains(name) && (*late || asking.contains(name)));
+        let mut late = BTreeSet::new();
+        for name in asking.iter().filter(|name| !recorded.contains(*name) && !nobodys.contains(*name)) {
+            let (since, told) = self.asked.entry(name.clone()).or_insert_with(|| (Instant::now(), false));
+            if since.elapsed() > UNLISTED {
+                if !std::mem::replace(told, true) {
+                    eprintln!(
+                        "{name}: no list has this layer; it goes to the pool, whatever is under it, until one does"
+                    );
+                }
+                self.order.let_by(name)?;
+                late.insert(name.clone());
             }
         }
-        let waiting = self.keep_order(&asking, &nobodys)?;
+        let waiting = self.keep_order(&(&asking - &late), &nobodys)?;
         self.tell_of_long_waits()?;
-        self.settle()?;
+        let settled = self.settle();
+        self.told(NOTES, settled);
         self.tighten()?;
         self.tidy();
         let unnamed =
@@ -309,20 +343,25 @@ impl Keeper {
         let old = self.listed.is_none_or(|at| at.elapsed() > LISTING_LASTS)
             || (!self.wrong.is_empty() && self.listed.is_some_and(|at| at.elapsed() > IDLE));
         let unheard = |names: BTreeSet<String>| names.iter().any(|name| !recorded.contains(name));
-        if self.listing.is_none()
-            && (old || unnamed || open || unheard(self.order.new_ones()) || unheard(self.order.asking()))
-        {
+        let wanting = unnamed || open || unheard(self.order.new_ones()) || unheard(self.order.asking());
+        self.wanting = wanting.then(|| self.wanting.unwrap_or_else(Instant::now));
+        // At once, and then ever less often: there may never be one that has it.
+        let again = |since: Instant| self.listed.is_none_or(|at| at.elapsed() >= (since.elapsed() / 8).min(IDLE));
+        if self.listing.is_none() && (old || self.wanting.is_some_and(again)) {
             self.ask();
         }
         let tried = std::mem::take(&mut self.tried);
-        self.wrong.retain(|about, _| tried.contains(about) || [LISTING, SYNC].contains(&about.as_str()));
+        self.wrong.retain(|about, _| tried.contains(about) || [FILES, LISTING, SYNC].contains(&about.as_str()));
         self.held_up = waiting.then(|| self.held_up.unwrap_or_else(Instant::now));
+        let late = |since: Instant| since.elapsed() / 8;
         Ok(if let Some(since) = self.held_up {
             // Late by an eighth of what it has waited already, at most.
-            (since.elapsed() / 8).clamp(NOW, SOON)
-        } else if open || (self.listed.is_some() && !self.running.is_empty()) {
-            // The second: the first list is here, and the machines that ran before us can have their gates now.
+            late(since).clamp(NOW, SOON)
+        } else if self.listed.is_some() && !self.running.is_empty() {
+            // The first list is here, and the machines that ran before us can have their gates now.
             SOON
+        } else if let Some(since) = self.wanting.filter(|_| open) {
+            late(since).clamp(SOON, AGAIN)
         } else if self.listing.is_some() || !self.wrong.is_empty() {
             // The answer to a listing wakes us.
             AGAIN
@@ -456,9 +495,12 @@ impl Keeper {
     /// need not be read from a pool that may not have all of them yet. Forgets those that are both there and here, or gone.
     fn settle(&mut self) -> anyhow::Result<()> {
         let mut state = self.state.clone();
-        let written: BTreeMap<String, u64> =
-            self.kernel.layers()?.into_iter().map(|layer| (layer.name, layer.written)).collect();
-        let written = |name: &str| written.get(name).copied().unwrap_or_default();
+        let layers: BTreeMap<String, (u64, u64)> =
+            self.kernel.layers()?.into_iter().map(|layer| (layer.name, (layer.written, layer.durable))).collect();
+        let written = |name: &str| layers.get(name).map_or(0, |layer| layer.0);
+        let durable = |name: &str| layers.get(name).map_or(0, |layer| layer.1);
+        // What was left of a layer is in the pool, or the layer is gone.
+        self.left.retain(|name, until| state.layers.contains_key(name) && durable(name) < *until);
         if let Some(sync) = self.syncing.take_if(|sync| sync.done.is_finished()) {
             let done = sync.done.join().unwrap_or_else(|_| Err(anyhow!("it panicked")));
             if self.told(SYNC, done).is_some() {
@@ -478,6 +520,18 @@ impl Keeper {
             self.disks.values().flatten().map(|layer| (files::spelled(&layer.name), layer)).collect();
         let is_here = |name: &str| self.places.layers.join(name).exists();
         let mut resting = BTreeMap::new();
+        for (name, here) in &mut state.layers {
+            if *here == Here::Left && !self.left.contains_key(name) {
+                *here = Here::Open;
+            }
+            // Before the pool has anything of it, it has the log's first block at most.
+            if *here == Here::Open
+                && durable(name) > files::HEAD
+                && files::is_begun(&self.places.layers.join(name), true)?
+            {
+                *here = Here::Begun;
+            }
+        }
         for (name, here) in &self.state.layers {
             let forgotten = match listed.get(name) {
                 // One that is still to be written may not have its files yet.
@@ -488,7 +542,8 @@ impl Keeper {
                 state.layers.remove(name);
                 continue;
             }
-            let Some(layer) = listed.get(name).filter(|layer| !layer.live && state.layers[name] == Here::Open) else {
+            let short = state.layers[name].may_be_short();
+            let Some(layer) = listed.get(name).filter(|layer| !layer.live && short) else {
                 continue;
             };
             let now = (written(name), Instant::now());
@@ -519,28 +574,59 @@ impl Keeper {
         self.note(state)
     }
 
+    /// A machine spoke without a gate, or without one that knew what to wait for.
+    fn loosen(&mut self) {
+        (self.loose, self.owed) = (true, None);
+        self.note_loose();
+    }
+
+    fn note_loose(&mut self) {
+        if !self.home.is_loose() {
+            let noted = self.home.loosen();
+            self.told("the note that machines spoke without a gate", noted);
+        }
+    }
+
     /// Once every gate stands and all that was written until then is in the pool, all that was ever said is.
     fn tighten(&mut self) -> anyhow::Result<()> {
         if !self.loose {
             return Ok(());
         }
-        let layers = self.kernel.layers()?;
+        self.note_loose();
+        let (layers, gates) = (self.kernel.layers()?, self.kernel.gates()?);
         if self.owed.is_none()
             && self.listed.is_some()
             && self.running.is_empty()
             && self.strange.is_empty()
+            && self.unseen.is_empty()
             && taps(&self.places.taps)?.values().all(|tap| self.kernel.is_gated(*tap))
-            && self.kernel.gates()?.iter().all(|gate| gate.layers.is_some())
+            && gates.iter().all(|gate| gate.layers.is_some())
         {
             self.owed = Some(layers.iter().map(|layer| (layer.name.clone(), layer.written)).collect());
         }
-        if let Some(owed) = &mut self.owed {
-            owed.retain(|name, written| layers.iter().any(|layer| layer.name == *name && layer.durable < *written));
-            if owed.is_empty() {
-                self.home.tighten()?;
-                self.loose = false;
-                eprintln!("every gate stands, and all that was said before they did is in the pool");
+        let Some(owed) = &mut self.owed else {
+            return Ok(());
+        };
+        owed.retain(|name, written| layers.iter().any(|layer| layer.name == *name && layer.durable < *written));
+        // The storage server brings to the pool only what is open: what is left of a machine that does not run stays here, and
+        // is noted by its name.
+        let waited: BTreeSet<&String> = gates.iter().filter_map(|gate| gate.layers.as_ref()).flatten().collect();
+        if owed.keys().any(|name| waited.contains(name)) {
+            return Ok(());
+        }
+        let (owed, mut state) = (owed.clone(), self.state.clone());
+        state.layers.extend(owed.keys().map(|name| (name.clone(), Here::Left)));
+        // Whatever was left before and is not among them is in the pool by now.
+        self.left = owed;
+        let noted = self.note(state).and_then(|()| self.home.tighten());
+        if self.told("the note that every gate stands", noted).is_some() {
+            (self.loose, self.owed) = (false, None);
+            for name in self.left.keys() {
+                eprintln!(
+                    "{name}: not all of it is in the pool, and no machine runs on it; what is here of it is kept"
+                );
             }
+            eprintln!("every gate stands, and all that was said before they did is in the pool");
         }
         Ok(())
     }
@@ -548,17 +634,20 @@ impl Keeper {
     /// Holds what the layers' files say against what was seen being written. A virtax that writes in another way would
     /// otherwise look like one that has nothing on its way.
     fn check_seen(&mut self) -> anyhow::Result<()> {
-        if self.checked.elapsed() < CHECK {
-            return Ok(());
-        }
         self.checked = Instant::now();
         let mut found = BTreeMap::new();
         for layer in self.kernel.layers()?.into_iter().filter(|layer| layer.known) {
-            found.insert(layer.name.clone(), files::found(&self.places.layers.join(&layer.name))?.0);
+            let (end, pushed) = files::found(&self.places.layers.join(&layer.name))?;
+            // Its mark was written before it was put there: this one was not seen.
+            if pushed > layer.durable {
+                self.kernel.know(&layer.name, Some((0, pushed)))?;
+            }
+            found.insert(layer.name, end);
         }
         // Read after the files. A write may still be seen a while later than it is there, and so it is asked again.
         let seen: BTreeMap<String, u64> =
             self.kernel.layers()?.into_iter().map(|layer| (layer.name, layer.written + APART)).collect();
+        let before = self.unseen.len();
         for (name, end) in std::mem::take(&mut self.ahead) {
             if seen.get(&name).is_some_and(|seen| end > *seen) && self.unseen.insert(name.clone()) {
                 eprintln!(
@@ -569,6 +658,9 @@ impl Keeper {
         }
         found.retain(|name, end| seen.get(name).is_some_and(|seen| *end > *seen));
         self.ahead = found;
+        if self.unseen.len() > before {
+            self.loosen();
+        }
         Ok(())
     }
 
@@ -608,8 +700,11 @@ impl Keeper {
     /// Gives every gate its scope, and takes the layers in it in. Says whether a gate has none yet, and which layers are under
     /// a machine whose gate could not be told of them: those stay under every machine.
     fn tell(&mut self, scoped: &BTreeMap<String, Option<Vec<String>>>) -> anyhow::Result<(bool, BTreeSet<String>)> {
-        let known: BTreeSet<String> =
-            self.kernel.layers()?.into_iter().filter(|layer| layer.known).map(|layer| layer.name).collect();
+        let known = self.known()?;
+        let machines = self.machines.values().filter_map(|machine| waits_for(&machine.volumes, &self.disks));
+        let new: Vec<String> = machines.flatten().filter(|layer| !known.contains(layer)).collect();
+        // Before anything is said that hangs on it, that a layer is open is on this server's disk.
+        self.note_open(new.into_iter());
         let (mut told, mut unplaced) = (BTreeSet::new(), BTreeSet::new());
         for (name, machine) in self.machines.clone() {
             let Some(mut waits) = waits_for(&machine.volumes, &self.disks).filter(|waits| !waits.is_empty()) else {
@@ -620,6 +715,9 @@ impl Keeper {
             let new: Vec<String> = waits.iter().filter(|layer| !known.contains(*layer)).cloned().collect();
             if waits.iter().any(|layer| self.unseen.contains(layer)) {
                 waits.push(UNSEEN.to_owned());
+            }
+            if waits.iter().any(|layer| self.unnoted.contains(layer)) {
+                waits.push(UNNOTED.to_owned());
             }
             for tap in machine.taps.iter().filter(|tap| scoped.contains_key(*tap)) {
                 told.insert(tap.clone());
@@ -640,20 +738,19 @@ impl Keeper {
     /// Finds a place for the layers no gate has. One that no disk has may be so new that it is not recorded yet: every
     /// gate waits for what is on its way in it until it is, or until it is gone.
     fn meet(&mut self, unplaced: &BTreeSet<String>) -> anyhow::Result<bool> {
-        let recorded = self.recorded();
-        let known: BTreeSet<String> =
-            self.kernel.layers()?.into_iter().filter(|layer| layer.known).map(|layer| layer.name).collect();
+        let (recorded, known) = (self.recorded(), self.known()?);
         let on_its_way: BTreeSet<String> = self
             .disks
             .values()
             .flatten()
             .filter(|layer| !layer.whole)
             .map(|layer| files::spelled(&layer.name))
+            .filter(|layer| !known.contains(layer) && !unplaced.contains(layer))
+            .filter(|layer| self.places.layers.join(layer).exists())
             .collect();
-        for layer in on_its_way.difference(&known).filter(|layer| !unplaced.contains(*layer)) {
-            if self.places.layers.join(layer).exists() {
-                self.know(layer);
-            }
+        self.note_open(on_its_way.iter().cloned());
+        for layer in on_its_way {
+            self.know(&layer);
         }
         let waited: BTreeSet<String> =
             self.kernel.gates()?.into_iter().filter_map(|gate| gate.layers).flatten().collect();
@@ -679,19 +776,38 @@ impl Keeper {
         Ok(!self.strange.is_empty())
     }
 
-    /// Takes a layer in. That it is open is on the disk before anything that hangs on it is said.
-    fn know(&mut self, layer: &str) {
-        let taken_in = self.take_in(layer);
-        self.told(layer, taken_in);
+    /// The layers the kernel side was told of.
+    fn known(&self) -> anyhow::Result<BTreeSet<String>> {
+        Ok(self.kernel.layers()?.into_iter().filter(|layer| layer.known).map(|layer| layer.name).collect())
     }
 
-    fn take_in(&mut self, layer: &str) -> anyhow::Result<()> {
-        if !self.state.layers.contains_key(layer) {
-            let mut state = self.state.clone();
-            state.layers.insert(layer.to_owned(), Here::Open);
-            self.note(state)?;
+    /// Notes that layers are open, all in one go, with those that could not be noted before. Of those that still cannot be, the
+    /// machines are silenced.
+    fn note_open(&mut self, layers: impl Iterator<Item = String>) {
+        let new = layers.chain(std::mem::take(&mut self.unnoted));
+        let new: BTreeSet<String> = new.filter(|layer| !self.state.layers.contains_key(layer)).collect();
+        if new.is_empty() {
+            return;
         }
-        self.kernel.know(layer, Some(files::found(&self.places.layers.join(layer))?))
+        let mut state = self.state.clone();
+        for layer in &new {
+            let begun = files::is_begun(&self.places.layers.join(layer), false);
+            let begun = self.told(layer, begun).unwrap_or_default();
+            state.layers.insert(layer.clone(), if begun { Here::Begun } else { Here::Open });
+        }
+        let noted = self.note(state);
+        if self.told(OPEN, noted).is_none() {
+            self.unnoted = new;
+        }
+    }
+
+    /// Takes a layer in. One that is not noted by now is still taken in, so that it is under its own machine only.
+    fn know(&mut self, layer: &str) {
+        self.order.alive();
+        self.note_open(std::iter::once(layer.to_owned()));
+        let found = files::found(&self.places.layers.join(layer));
+        let taken_in = found.and_then(|found| self.kernel.know(layer, Some(found)));
+        self.told(layer, taken_in);
     }
 
     /// Sees to it that every machine's tap has a gate, and that no other has.
@@ -704,20 +820,27 @@ impl Keeper {
             if self.kernel.is_gated(*index) || self.running.contains(index) {
                 continue;
             }
-            let gate = self.kernel.gate(tap);
+            let stopped = self.kernel.is_stopped(*index);
+            let stops = self.kernel.stop(tap);
+            // Of a machine that has only come, these are the ones that were quicker than we are.
+            let left = std::fs::read_to_string(format!("/sys/class/net/{tap}/statistics/rx_packets"));
+            let left = left.ok().and_then(|left| left.trim().parse::<u64>().ok()).unwrap_or(1);
+            let speaks = !stopped && (left > 0 || stops.is_err());
+            let gate = stops.and_then(|()| self.kernel.gate(tap));
             self.order.alive();
+            if speaks {
+                self.loosen();
+            }
             // One that went away meanwhile needs none.
             if gate.is_err() && taps(&self.places.taps)?.get(tap) != Some(index) {
                 continue;
             }
             if self.told(&format!("the gate at {tap}"), gate).is_some() {
-                let left =
-                    std::fs::read_to_string(format!("/sys/class/net/{tap}/statistics/rx_packets")).unwrap_or_default();
-                eprintln!("{tap}: a gate is there; {} frames had left before", left.trim());
+                eprintln!("{tap}: a gate is there; {left} frames had left before");
             }
         }
         for gone in gated.into_iter().filter(|index| !there.values().any(|tap| tap == index)) {
-            self.kernel.ungate(gone)?;
+            self.kernel.ungate(gone);
         }
         Ok(())
     }

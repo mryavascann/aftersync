@@ -46,7 +46,7 @@ systemctl restart aftersync.service
 # Until every machine that runs has its gate, the gate knows what is under it, and what was said before is in the pool.
 for _ in $(seq 100); do
   now=$("$BIN" status) taps=$(ls /sys/class/net | grep -c '^virtax-x' || true)
-  [ "$(grep -c '^virtax-x' <<<"$now" || true)" -lt "$taps" ] || grep -qE 'not told yet|no disk is known|still on its way' <<<"$now" || break
+  [ "$(grep -c '^virtax-x' <<<"$now" || true)" -lt "$taps" ] || grep -qE 'not told yet|no disk is known|before their gates stood' <<<"$now" || break
   sleep .1
 done
 printf '%s\n' "$now"
