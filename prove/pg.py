@@ -12,7 +12,7 @@ def machine(name="pg"):
     return disk, vx("machine", "create", disk, "--name", name, "--net", f"eth0={net}", "--memory", "512M", "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "--wait")["id"]
 
 
-BOOT, M = machine()
+BOOT, M = machine(os.environ.get("MACHINE") or "pg")
 
 
 def ready(limit=90, m=M):
