@@ -38,6 +38,8 @@ The price is latency. Each of the eight clients waits for its reply before it se
 |---|---|---|---|
 <!-- rates -->
 
+A push to the pool that is 10 ms away takes about 20 ms, and what is written while one is under way goes with the next. So a reply waits for one push or for two.
+
 ## Two holes we found on the way
 
 **A later write without an earlier one.** A virtax disk is a chain of layers, and a copy gives it a new one on top. Right after a copy, virtax pushes the old layer and the new one side by side. If the server dies then, the pool can hold a later write without an earlier one, although the machine flushed between the two. In one of these deaths records 0 to 1,925 and 5,978 to 6,194 came back, and nothing in between. A database relies on a flushed write being there when a later one is. With aftersync, a layer's push waits until the layers below it are in the pool.
@@ -50,7 +52,7 @@ Here a program writes numbered 64 KiB records and flushes each before the next. 
 
 **A local copy that is shorter than the pool's.** After a power cut, virtax opens the copy of a layer on the server's own disk if there is one. Nothing had synced that copy, so it may end earlier than the pool's, and a server can lose rows that had long been safe in the pool. Before the storage server starts, `aftersync mend` sets such a copy aside, and virtax reads the layer from the pool. The copy is kept for a day.
 
-Holding replies and setting copies aside only work together:
+Holding replies does not help against that, and setting copies aside does not help when the pool is behind. Each loses what the other keeps:
 
 | How the server dies | Neither | Replies held only | Copies set aside only | Both |
 |---|---|---|---|---|

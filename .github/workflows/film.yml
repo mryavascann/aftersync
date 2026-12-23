@@ -3,7 +3,7 @@ on: { push: { tags: ["film-*"] } }
 permissions: { contents: read }
 jobs:
   film:
-    strategy: { fail-fast: false, matrix: { what: [gone-1, gone-5, alone-1, terminal] } }
+    strategy: { fail-fast: false, matrix: { what: [alone-1, terminal] } }
     name: ${{ matrix.what }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
