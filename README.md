@@ -38,17 +38,17 @@ On a server with nothing else on it (Ubuntu 26.04, `/dev/kvm`, 8 GiB of memory),
 
 ```bash
 git clone https://github.com/mryavascann/aftersync && cd aftersync
-./prove.sh short     # about 6 minutes; without "short", about 15 and the second table too
+./prove.sh short     # about 5 minutes; without "short", about 8, with more ways to die and the order of writes
 ```
 
 It makes the server a virtax node, runs the clients in a network namespace of their own, lets the server die four times, and prints what is gone:
 
 ```text
-the server died                                            rows told  of them gone  database sound
-gone                                  plain virtax             6,686             7  yes
-copy                                  plain virtax             6,765           104  yes
-gone                                  with aftersync           5,556             0  yes
-copy                                  with aftersync           4,993             0  yes
+the server dies                                            rows told  of them gone  table and index whole
+with its machines' disks              plain virtax             8,737             2  yes
+with its machines' disks              with aftersync           5,291             0  yes
+the power goes, after a copy          plain virtax             8,637         8,637  yes
+the power goes, after a copy          with aftersync           4,968             0  yes
 ```
 
 Every number on this page comes from `prove/`, run on GitHub's hosted runners (4 cores, nested virtualisation, virtax 0.1.18); the raw results are in `prove/numbers/`. How far plain virtax falls behind, and so how much it loses, changes from death to death.
@@ -56,7 +56,7 @@ Every number on this page comes from `prove/`, run on GitHub's hosted runners (4
 ## Put it on a node
 
 ```bash
-sudo ./install.sh            # under a running load: machines keep running, connections stay open
+sudo ./install.sh            # what is built here, or the released program; machines keep running, connections stay open
 aftersync status             # what waits now, and for which layer
 sudo ./install.sh remove     # all of it goes; machines and their disks are not touched
 ```
