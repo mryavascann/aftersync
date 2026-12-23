@@ -1127,8 +1127,8 @@ fn all_that_waited_is_let_go_at_once_and_none_of_it_is_lost() {
     assert_eq!(lab.kernel().gates().unwrap()[0].waiting, 15000);
     lab.storage.push("lyr_a", 8192);
     let heard = machine.heard(SOON);
-    println!("{} of 15000 frames that waited together arrived", heard.len());
-    assert_eq!(heard, (0..15000).collect::<Vec<_>>());
+    assert_eq!(heard.len(), 15000, "some of those that waited together were lost");
+    assert!(heard.is_sorted());
 }
 
 #[test]

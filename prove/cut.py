@@ -6,8 +6,10 @@ cut.py OUT KINDxN...: every KIND is done N times with plain virtax and N times w
   copy     the same, right after a copy of the machine was taken
   quiet    the same, when nothing was being written any more and the pool had all
   alone    as gone, while aftersync's own program was dead already; with aftersync only
+  stuck    as power, while the pool did not answer and the machine's disk was copied twice; the pool answers again afterwards
+  off      as power, 4 s after aftersync was switched off: not more may be gone than with plain virtax
 Run it on a server that has one virtax node and nothing else: node.sh makes one."""
-import re, sys, time
+import os, re, subprocess, sys, time
 
 from logs import behind
 from node import *
@@ -35,11 +37,21 @@ def one(kind, on, k):
     if kind == "alone": ours.kill(); time.sleep(1)
     clients.all_answered()
     if kind == "quiet": clients.stop(); all_in_the_pool()
+    copies = []
+    if kind == "stuck":
+        subprocess.Popen(["bash", "prove/far.sh", "14000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1.5)
+        for c in "ab": copies.append(subprocess.Popen(["vx", "disk", "copy", BOOT, "--name", f"{c}{int(on)}{k}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)); time.sleep(2.5)
+        print("copies asked for:", [c.poll() for c in copies], storage_said("frozen|sealed|new layer"))
+    if kind == "off":
+        if on: ours.kill(); must(f"{OURS} off")
+        time.sleep(4)
     left, gates, how = behind(), ours.gates() if kind != "quiet" else "", "gone" if kind in ("gone", "alone") else "power"
-    die(how, ours); clients.stop(); mended = come_back(how, ours); back = ready()
+    die(how, ours); clients.stop(); [c.kill() for c in copies]
+    if copies: pool(os.environ["FAR"])
+    mended = come_back(how, ours); back = ready()
     r = after(path) | dict(back_s=back, sound=sound(), behind_kib=left)
     print(kind, WITH if on else PLAIN, k, r, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|not served|sealed"), flush=True)
-    roomy(); return r
+    copies or roomy(); return r
 
 
 good, found = True, {}
@@ -50,6 +62,6 @@ try:
             if kind == "alone" and not on: continue
             side = WITH if on else PLAIN; r = one(kind, on, k); found.setdefault((kind, side), []).append(r)
             for what, name in KEPT.items(): rec(f"{kind}, {side}: {name}", [x[what] for x in found[kind, side]])
-            if on: good &= r["gone"] == 0 and r["sound"] == "yes"
+            if on and kind != "off": good &= r["gone"] == 0 and r["sound"] == "yes"
 except Exception as e: went_wrong(e)
 print(host("tail -n 25 /tmp/aftersync.log")); end(good)

@@ -38,6 +38,11 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
 #define ROOM 20000			/* frames of one machine that may wait */
 #define SOONEST 50000ULL		/* ns between two looks at a frame that waits */
 #define LATEST 1000000ULL
+/* Frames let go and not back at the tap yet: more at once than the kernel has room for on their way (netdev_max_backlog,
+ * which all machines share) would be thrown away. */
+#define ABROAD 32
+#define PAUSE 20000ULL			/* ns until those are looked at again */
+#define LOST 1000000ULL			/* ns after which one that is not back will not come */
 
 /* An epoch is the time between two frames that had to wait. A write belongs to the epoch it was made in, and a frame needs
  * every write up to its own epoch: so what a frame needs is one number, whatever the layers under its machine become. */
@@ -73,9 +78,10 @@ struct gate {
 	struct bpf_spin_lock lock;
 	__u32 tap;			/* its index */
 	struct bpf_list_head queue __contains(frame, node);
-	/* Frames sent to the queue, and those of them that are back at the tap or will never be: the kernel throws some away on
-	 * their way when it is given too many at once. They are numbered, so that the next one that is back tells of those. */
-	__u32 sent, back;
+	/* Frames sent to the queue, let go by it, and back at the tap or lost on the way there. They are numbered, so that the
+	 * next one that is back tells of those that were lost. */
+	__u32 sent, given, back, pad;
+	__u64 given_at;
 	__u64 waiting;
 	__u64 waited, dropped;
 	__u64 sum_ns, longest_ns;
@@ -488,6 +494,10 @@ struct sk_buff *BPF_PROG(dequeue, struct Qdisc *sch)
 		bpf_qdisc_watchdog_schedule(sch, now + wait, 0);
 		return NULL;
 	}
+	if (((g->given - READ_ONCE(g->back)) & NUMBER) >= ABROAD && now - g->given_at < LOST) {
+		bpf_qdisc_watchdog_schedule(sch, now + PAUSE, 0);
+		return NULL;
+	}
 	bpf_spin_lock(&g->lock);
 	n = bpf_list_pop_front(&g->queue);
 	bpf_spin_unlock(&g->lock);
@@ -498,6 +508,8 @@ struct sk_buff *BPF_PROG(dequeue, struct Qdisc *sch)
 	bpf_obj_drop_impl(f, NULL);
 	if (!skb)
 		return NULL;
+	g->given = (skb->mark + 1) & NUMBER;
+	g->given_at = now;
 	g->waiting--;
 	g->waited++;
 	g->sum_ns += now - since;

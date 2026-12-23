@@ -35,7 +35,7 @@ jobs:
           mkdir -p out target/release && tar xzf /tmp/package/*.tar.gz -C target/release aftersync
           sudo env PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" PYTHONPATH=prove python3 prove/install.py out/install.json
   release:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: try
     runs-on: ubuntu-26.04
     permissions: { contents: write }

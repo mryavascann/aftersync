@@ -71,12 +71,12 @@ It is one Rust program with its eBPF inside, and two systemd units. It needs ker
 
 | What happens | What follows |
 |---|---|
-| Our program is killed | The gates live in the kernel and go on holding and letting go. systemd starts the program again. The first table has a row in which the server dies meanwhile. |
+| Our program is killed, or hangs | The gates live in the kernel and go on holding and letting go. systemd starts the program again, and ends one that gives no sign of life. The first table has a row in which the server dies meanwhile. |
 | virtax's storage server is started again, or killed | Machines live on, as they do without us. |
-| virtax is upgraded | `aftersync check` says whether the new version still writes what we read. The installer asks it first and changes nothing if it does not fit. |
+| virtax is upgraded | `aftersync check` says whether the new version still writes what we read. The installer asks it first and changes nothing if it does not fit. A gate whose machine's writes are in the files and were not seen being written closes, and the log says so. |
 | The pool stops answering | Machines run on, and what they say waits. After 10 s the log names the machine and how much it waits for. `aftersync off` lets everything go. |
 | Something of ours cannot be read or done | It is said once and tried again, and only the machine it is about stays silent. |
-| aftersync itself is upgraded, or cannot start after a boot | Until its gates are there, machines speak as on plain virtax. systemd keeps trying. |
+| aftersync is installed, switched off, upgraded, or cannot start after a boot | Without a gate a machine speaks as on plain virtax. Until all it said then is in the pool, a power cut leaves what it leaves without aftersync, and `aftersync status` says so. |
 | The server is shut down in order | Nothing is set aside at the next start. |
 
 ## How it works
@@ -100,9 +100,9 @@ It is one Rust program with its eBPF inside, and two systemd units. It needs ker
 
 **4. The order of layers.** The storage server's push of a layer reads that layer's files. fanotify lets us hold that read until every layer below is in the pool. This is what keeps a disk from ever having its later half only.
 
-**5. After the server died.** virtax opens the copy on the worker's own disk if there is one, and after a power cut that copy may be *shorter* than the pool's: a server that had been idle for a second, with everything in the pool, can still lose rows it told of (the "after a second" row in the first table). Before the storage server starts, `aftersync mend` sets such a copy aside, and virtax reads the layer from the pool. The copy is kept until the server dies the next time.
+**5. After the server died.** virtax opens the copy on the worker's own disk if there is one, and after a power cut that copy may be *shorter* than the pool's: a server that had been idle for a second, with everything in the pool, can still lose rows it told of (the "after a second" row in the first table). Before the storage server starts, `aftersync mend` sets such a copy aside, and virtax reads the layer from the pool. The copy is kept beside the layers for a day.
 
-What a gate holds is the machine's network. `vx machine exec` and the console are the operator's own line and pass at once.
+What a gate holds is what a machine says on its network. `vx machine exec`, the console, `vx machine tunnel` and the SSH gateway reach a machine over virtax's own line, not over its network card, and pass at once.
 
 ## What it costs
 
