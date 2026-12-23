@@ -1634,25 +1634,27 @@ fn that_the_pool_begins_to_have_a_layer_whose_record_we_left_is_looked_for_close
 fn is_looked_for_closely(own: u64) {
     let mut lab = Lab::new();
     let (records, machine) = (Records::new(&lab), Machine::new(1));
-    let mut keeper = all_is_there(&records, &mut lab, &machine);
-    lab.storage.write("lyr_a", 16384);
-    records.list(&[("dsk_a", &[("lyr_a", "frozen", "no"), ("lyr_c", "live", "-")])]);
-    if own == 0 {
-        lab.storage.write("lyr_c", 8192);
-    } else {
+    let home = Home::new(&records.home.join("home")).unwrap();
+    if own > 0 {
         let mut record = b"VXLL\x01\0\x05\0".to_vec();
         record.extend([64 << 20, 4 << 20, own].iter().flat_map(|number: &u64| number.to_le_bytes()));
         record.extend(b"lyr_c");
         record.extend([0xf6, 0x5b, 0x0a, 0xad]);
-        std::fs::create_dir(lab.storage.0.join("lyr_c")).unwrap();
-        std::fs::write(lab.storage.0.join("lyr_c/layer"), record).unwrap();
-        std::fs::write(lab.storage.0.join("lyr_c/0"), "read back from the pool").unwrap();
-        // As it is noted after a power cut, and aftersync begins after that.
-        lab.kernel = Some(keeper.into_kernel());
-        let layers = ["lyr_a", "lyr_c"].map(|name| (name.to_owned(), Here::Open)).into();
-        let home = Home::new(&records.home.join("home")).unwrap();
+        let at = lab.storage.0.join("lyr_c");
+        std::fs::create_dir(&at).unwrap();
+        std::fs::write(at.join("layer"), record).unwrap();
+        std::fs::write(at.join("0"), "read back from the pool").unwrap();
+        // As it is noted after a power cut.
+        let layers = [("lyr_c".to_owned(), Here::Open)].into();
         home.keep(&State { boot: aftersync::mend::boot().unwrap(), layers }).unwrap();
-        keeper = records.keeper(&mut lab);
+    }
+    records.list(&[("dsk_a", &[("lyr_a", "frozen", "no"), ("lyr_c", "live", "-")])]);
+    records.held(&[(&machine, &["dsk_a"])]);
+    let mut keeper = records.keeper(&mut lab);
+    until(&mut keeper, "nothing was on its way", || (!home.is_loose()).then_some(()));
+    lab.storage.write("lyr_a", 16384);
+    if own == 0 {
+        lab.storage.write("lyr_c", 8192);
     }
     lab.storage.write("lyr_c", (64 << 20) + 16384);
     look(&mut keeper);
