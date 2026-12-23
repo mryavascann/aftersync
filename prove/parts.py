@@ -26,7 +26,7 @@ def bpf(command, attributes):
 
 def let_all_go():
     """Every gate stands and lets everything go, as `aftersync off` has it for a moment: the flag `open` of the one entry of `hosts`."""
-    path, key, value = ctypes.create_string_buffer(b"/sys/fs/bpf/aftersync/hosts"), ctypes.create_string_buffer(4), ctypes.create_string_buffer(64)
+    path, key, value = ctypes.create_string_buffer(b"/sys/fs/bpf/aftersync/maps/hosts"), ctypes.create_string_buffer(4), ctypes.create_string_buffer(64)
     fd = bpf(7, struct.pack("Q", ctypes.addressof(path)))
     entry = struct.pack("IIQQQ", fd, 0, ctypes.addressof(key), ctypes.addressof(value), 0)
     bpf(1, entry); value[36:40] = struct.pack("I", 1); bpf(2, entry); os.close(fd)
@@ -49,6 +49,7 @@ def one(kind, side, k):
 good, found = True, {}
 try:
     one_disk(); time.sleep(8); pool(FAR)
+    ours = Ours(True); let_all_go(); ours.reboot()      # it can be done here
     for kind in ("silent", "copy"):
         for k in range(TIMES):
             for side in SIDES if k % 2 == 0 else SIDES[::-1]:

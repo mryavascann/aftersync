@@ -2,6 +2,7 @@
 
 cut.py OUT KINDxN...: every KIND is done N times with plain virtax and N times with aftersync, by turns. How the server dies:
   gone     with all it had of its machines' disks: only the pool is left, and what the control node knows
+  silent   as gone, when the pool had not answered for 3 s
   power    what was not synced to its disk is lost
   copy     the same, right after a copy of the machine was taken
   quiet    the same, when nothing was being written any more and the pool had all
@@ -78,6 +79,7 @@ def one(kind, on, k):
     if kind == "copy": vx("machine", "capture", M, "--name", f"p{int(on)}{k}")
     if kind == "alone": ours.kill(); time.sleep(1)
     clients.all_answered()
+    if kind == "silent": subprocess.Popen(["bash", "prove/far.sh", "14000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(3)
     if kind == "quiet": clients.stop(); all_in_the_pool()
     copies, frozen = [], {}
     if kind in ("stuck", "whole"):
@@ -93,9 +95,9 @@ def one(kind, on, k):
     if kind == "off":
         if on: ours.kill(); must(f"{OURS} off")
         time.sleep(4)
-    left, gates, how = behind(), ours.gates() if kind not in ("quiet", "whole") else "", "gone" if kind in ("gone", "alone") else "power"
+    left, gates, how = behind(), ours.gates() if kind not in ("quiet", "whole") else "", "gone" if kind in ("gone", "silent", "alone") else "power"
     die(how, ours); clients.stop(); [c.kill() for c in copies]
-    if kind == "stuck": pool(os.environ["FAR"])
+    if kind in ("silent", "stuck"): pool(os.environ["FAR"])
     mended = come_back(how, ours, frozen); back = ready()
     r = after(path) | dict(back_s=back, sound=sound(), behind_kib=left)
     print(kind, WITH if on else PLAIN, k, r, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|not served|sealed"), flush=True)

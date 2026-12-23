@@ -18,16 +18,17 @@ if [ ! -x target/release/aftersync ]; then
 fi
 state=$HOME/.aftersync-proves
 if [ ! -f "$state" ]; then
-  GITHUB_ENV=$state WAN=1 OWN=1 bash prove/node.sh; chmod 600 "$state"; sudo touch /var/lib/virtax/.aftersync-proves
+  mountpoint -q /var/lib/virtax-pool || sudo bash prove/far.sh make     # the pool has a disk of its own, that answers later, or for a while not at all
+  GITHUB_ENV=$state WAN=1 OWN=1 POOL_FILE=/var/lib/virtax-pool/pool.img POOL=20GiB bash prove/node.sh; chmod 600 "$state"; sudo touch /var/lib/virtax/.aftersync-proves
 fi
 set -a; . "$state"; set +a
-run() { sudo env PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" PYTHONPATH=prove python3 "prove/$1" "out/$2.json" "${@:3}" >"out/$2.log" 2>&1 || { tail -40 "out/$2.log"; exit 1; }; }
+run() { sudo env FAR=5 PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" PYTHONPATH=prove python3 "prove/$1" "out/$2.json" "${@:3}" >"out/$2.log" 2>&1 || { tail -40 "out/$2.log"; exit 1; }; }
 mkdir -p out
 if [ "${1:-}" = short ]; then
-  run cut.py cut gonex1 copyx1
+  run cut.py cut silentx1 copyx1
   python3 prove/table.py out/cut.json
 else
-  run cut.py cut gonex2 powerx2 copyx2
-  run order.py order gone@600x1 power@300x1
+  run cut.py cut gonex1 silentx1 powerx1 copyx1
+  run order.py order gone@100x1 power@100x1
   python3 prove/table.py out/cut.json out/order.json
 fi

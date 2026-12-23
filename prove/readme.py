@@ -28,48 +28,60 @@ def table(rows): return "\n".join("| " + " | ".join(map(str, r)) + " |" for r in
 def middle(xs): return sorted(xs)[len(xs) // 2]
 
 
-# How the server died, and what the results call it. The first of them are in the table, the others below it.
+# How the server died, and what the results call it; and where the pool was in the deaths that the first table has. The others are below it.
 LOST, WHOLE = "(told|told and gone|the table and its index are whole)", "the table and its index are whole"
-DEATHS = {"gone": "Disk lost: only the pool is left", "power": "Power cut", "copy": "Power cut, just after the disk was copied", "quiet": "Power cut, when the pool had had everything for a second",
-          "alone": "Disk lost, with aftersync's own program killed before", "stuck": "Power cut, when the pool had not answered for 6 s and the disk was copied twice meanwhile",
-          "redis": "Disk lost, with Redis (`appendfsync always`) in place of Postgres"}
-MORE = {"a database on two disks": "Disk lost, with the database on two disks", "the pool silent for 8 s, then the server gone": "Disk lost, when the pool had not answered for 8 s",
-        "whole": "Two power cuts. The disk is copied twice while the pool does not answer, aftersync's program is killed before the pool has the copied layers, and the power goes. Then all of the disk is read, more is written, and the power goes again",
-        "gitea": "Disk lost, with Gitea: issues in place of rows. It writes too slowly for the pool to fall behind"}
+DEATHS = {"gone": "Disk lost", "silent": "Disk lost, when the pool had not answered for 3 s", "power": "Power cut", "copy": "Power cut, right after the disk was copied", "quiet": "Power cut, one second after the pool had everything",
+          "alone": "Disk lost, with aftersync's own program killed before", "a database on two disks": "Disk lost, with the database on two disks", "the pool silent for 8 s, then the server gone": "Disk lost, when the pool had not answered for 8 s",
+          "stuck": "Power cut, when the pool had not answered for 6 s and the disk was copied twice meanwhile",
+          "whole": "Two power cuts: before the first the disk is copied twice, the pool does not answer and aftersync's program is killed; after it all of the disk is read and more is written", "redis": "Disk lost, with Redis (`appendfsync always`) in place of Postgres", "gitea": "Disk lost, with Gitea in place of Postgres, and issues in place of rows"}
+FIRST = [("gone", FAR), ("silent", FAR), ("power", FAR), ("copy", FAR), ("quiet", NEAR)]
+AWAY = {NEAR: "beside the server", FAR: "10 ms away"}
 
 
-def deaths(names):
+def deaths():
+    """For each way to die, place of the pool and side: what every death left."""
     cell = {}
     for pool, (kind, side, what), value in each(rf"(\w+), ({PLAIN}|{WITH}): {LOST}"): cell.setdefault((kind, pool, side), {}).setdefault(what, []).extend(value)
     for pool, (kind, side), v in each(rf"(a database on two disks|the pool silent for 8 s, then the server gone), ({PLAIN}|{WITH})"):
         for what, key in (("told", "told"), ("told and gone", "gone"), (WHOLE, "sound")): cell.setdefault((kind, pool, side), {}).setdefault(what, []).extend(v[key])
-    cell = {k: c for k, c in cell.items() if k[0] in names}
+    cell = {k: c for k, c in cell.items() if k[0] in DEATHS}
     # The database itself has to be whole, whatever is gone from it.
     if broken := {k: c[WHOLE] for k, c in cell.items() if any(x != "yes" for x in c.get(WHOLE, []))}: sys.exit(f"say in the README that an index was broken: {broken}")
     if short_of := [k for k, c in cell.items() if k[2] == WITH and sum(c["told and gone"])]: sys.exit(f"rows are gone with aftersync: {short_of}")
-
-    def said(kind, pool, side):
-        c = cell.get((kind, pool, side)); return f"**{sum(c['told and gone']):,}** of {sum(c['told']):,}" if c else "–"
-    return [(says, *[said(kind, pool, side) for pool in (NEAR, FAR) for side in (PLAIN, WITH)], times(cell, kind)) for kind, says in names.items() if any(k[0] == kind for k in cell)]
+    return cell
 
 
-def times(cell, kind):
-    """In how many deaths, for each side, near and far."""
-    counts = [max(len(cell.get((kind, pool, side), {}).get("told", [])) for side in (PLAIN, WITH)) for pool in (NEAR, FAR)]
-    return " + ".join(str(n) for n in counts if n)
+def lost(cells):
+    found, rows = deaths(), []
+    for kind, pool in cells:
+        a, b = (found.get((kind, pool, side)) for side in (PLAIN, WITH))
+        if a or b: rows.append((DEATHS[kind], AWAY[pool], *["not run" if not c else f"**{sum(c['told and gone']):,}** of {sum(c['told']):,}" for c in (a, b)], max(len(c["told"]) for c in (a, b) if c)))
+    return table(rows)
 
 
-def cuts(): return table(deaths(DEATHS))
-def more(): return table(deaths(MORE))
+def cuts(): return lost(FIRST)
+def more(): return lost([(kind, pool) for kind in DEATHS for pool in (FAR, NEAR) if (kind, pool) not in FIRST])
+
+
+def total():
+    ours = [c for (_, _, side), c in deaths().items() if side == WITH]
+    return f"With aftersync the server died {sum(len(c['told']) for c in ours)} times in all, these and the ones below, with {sum(sum(c['told']) for c in ours):,} acknowledged rows. None was lost."
 
 
 def rates():
-    """What a client waits for a row, and how many rows all of them are told of."""
+    """What a client waits for a row, and how many rows all of them have in."""
     cell = {}
     for pool, (kind, side, what), v in each(rf"(gone|power|copy), ({PLAIN}|{WITH}): (rows a second|a client waits, ms)"): cell.setdefault((what, pool, side), []).extend(v)
     if not cell: return ""
-    return table([(says, *[f"{middle(cell[what, pool, side]):,.{digits}f}{unit}" for pool in (NEAR, FAR) for side in (PLAIN, WITH)])
-                  for what, says, digits, unit in (("a client waits, ms", "A client waits for its reply, median", 1, " ms"), ("rows a second", "Rows a second, all eight clients", 0, ""))])
+    return table([(AWAY[pool], says, *[f"{middle(cell[what, pool, side]):,.{digits}f}{unit}" for side in (PLAIN, WITH)])
+                  for pool in (NEAR, FAR) for what, says, digits, unit in (("a client waits, ms", "A client waits, median", 1, " ms"), ("rows a second", "Rows a second, all eight", 0, ""))])
+
+
+def parts():
+    """What each of the two parts keeps without the other."""
+    cell = {(kind, side, what): v for _, (kind, side, what), v in each(r"(silent|copy), (.+): (told|gone)")}
+    sides = (PLAIN, "replies held, nothing set aside", "copies set aside, replies not held", WITH)
+    return table([(DEATHS[kind], *[f"**{sum(cell[kind, side, 'gone']):,}** of {sum(cell[kind, side, 'told']):,}" for side in sides]) for kind in ("silent", "copy") if (kind, PLAIN, "told") in cell])
 
 
 def order():
@@ -77,7 +89,7 @@ def order():
     how, cell = dict(gone="Disk lost", power="Power cut"), {}
     for pool, (kind, side, ms), rounds in each(rf"(\w+), ({PLAIN}|{WITH}), (\d+) ms after the new layer began"): cell.setdefault((pool != NEAR, kind, int(ms)), {}).setdefault(side, []).extend(r["later_without_earlier"] for r in rounds if r["counts"])
     shown = lambda xs: " and ".join(f"{x:,}" for x in xs)
-    return table([(f"{how[kind]} {ms} ms after a copy", "10 ms away" if far else "beside the server", shown(c.get(PLAIN, [])), shown(c.get(WITH, []))) for (far, kind, ms), c in sorted(cell.items())])
+    return table([(f"{how[kind]} {ms} ms after a copy", AWAY[FAR if far else NEAR], shown(c.get(PLAIN, [])), shown(c.get(WITH, []))) for (far, kind, ms), c in sorted(cell.items())])
 
 
 def gap():
@@ -94,9 +106,9 @@ def cost():
     for pool, (app, side), v in each(rf"(postgres|gitea|nextcloud), ({PLAIN}|{WITH}|{WAITS}), ms, \d"): cell.setdefault((app, pool, side), []).append(v["median"]); flushes.setdefault(app, []).append(v["flushes_each"])
 
     def said(xs):
-        if not xs: return "–"
+        if not xs: return "not run"
         a, b = (f"{x:.1f}" if x < 9.95 else f"{x:,.0f}" for x in (min(xs), max(xs))); return a if a == b else f"{a} to {b}"
-    return table([(what, f"{max(1, middle(flushes[app])):.0f}", *[said(cell.get((app, pool, side))) for pool in (NEAR, FAR) for side in (PLAIN, WITH, WAITS)]) for app, what in says.items() if app in flushes])
+    return table([(what, f"{max(1, middle(flushes[app])):.0f}", AWAY[pool], *[said(cell.get((app, pool, side))) for side in (PLAIN, WITH, WAITS)]) for app, what in says.items() for pool in (NEAR, FAR) if (app, pool, WITH) in cell])
 
 
 def stream():
@@ -111,15 +123,21 @@ def proof():
     return "```text\n" + subprocess.run([sys.executable, "prove/table.py", *short], capture_output=True, text=True, check=True).stdout.rstrip() + "\n```" if short else ""
 
 
+def runs():
+    """Where it can be looked up, if it is known."""
+    where, run = os.environ.get("GITHUB_REPO"), {r["about"].get("run") for p, r in found.items() if p not in short}
+    return f", the logs [here](https://github.com/{where}/actions/runs/{run.pop()})" if where and len(run) == 1 else ""
+
+
 def server():
     has = {(r["about"]["server"]["cores"], r["about"]["server"]["memory_gib"], r["about"]["virtax"]) for r in found.values() if "server" in r["about"]}
     if len(has) != 1: print(f"not one kind of server: {has}"); return ""
     cores, memory, version = has.pop()
-    return f"Every number on this page comes from `prove/`, run on GitHub's hosted runners ({cores} cores, {memory} GiB of memory, nested virtualisation) with virtax {version}. The raw results are in `prove/numbers/`."
+    return f"Every number on this page comes from `prove/`, run on GitHub's hosted runners ({cores} cores, {memory} GiB of memory, nested virtualisation) with virtax {version}. The raw results are in `prove/numbers/`{runs()}."
 
 
 with open(README, encoding="utf-8") as f: text = f.read()
-for name, make in dict(cuts=cuts, more=more, rates=rates, order=order, proof=proof, cost=cost, stream=stream, server=server).items():
+for name, make in dict(cuts=cuts, total=total, more=more, rates=rates, order=order, parts=parts, proof=proof, cost=cost, stream=stream, server=server).items():
     body = make(); print(f"== {name}\n{body}\n")
     if not body and "partly" not in sys.argv: sys.exit(f"nothing was found for `{name}`")
     text, n = re.subn(rf"<!-- {name} -->\n(?:.*?<!-- /{name} -->\n)?", lambda m: f"<!-- {name} -->\n{body}\n<!-- /{name} -->\n", text, flags=re.S)
