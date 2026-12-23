@@ -108,11 +108,20 @@ mod linux {
                     std::process::Command::new("systemctl").args(["restart", "aftersync.service"]).status()?;
                 ensure!(started.success(), "systemd did not start aftersync.service");
                 let began = Instant::now();
-                while !stand(&flags).unwrap_or(false) && began.elapsed() < STANDS {
+                let mut all = false;
+                while !all && began.elapsed() < STANDS {
                     std::thread::sleep(Duration::from_millis(50));
+                    all = stand(&flags).unwrap_or(false);
                 }
                 show(&flags)?;
-                println!("aftersync is on: every reply waits until what its machine wrote before it is in the pool");
+                println!(
+                    "{}",
+                    if all {
+                        "aftersync is on: every reply waits until what its machine wrote before it is in the pool"
+                    } else {
+                        "aftersync is on, but not all of it is in place yet: `aftersync status` shows what is missing, and `journalctl -u aftersync` why"
+                    }
+                );
                 Ok(())
             }
             Command::Mend => {

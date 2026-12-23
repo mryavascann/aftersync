@@ -59,6 +59,16 @@ def lost(cells):
     return table(rows)
 
 
+def picture():
+    """The death that the picture shows, recorded for the video."""
+    for path, r in found.items():
+        if PLAIN in r and "rows" in r[PLAIN]:
+            a, b, away = r[PLAIN], r[WITH], r["about"]["a_synced_write_to_the_pool_ms"]
+            return (f"One death on each side: the disk is lost, and the pool is {away:.0f} ms away. Plain virtax lost {a['gone']:,} of {a['told']:,} acknowledged rows, aftersync {b['gone']} of {b['told']:,}, "
+                    f"although its own program had been killed {b['died_s'] - b['killed_s']:.0f} s before ([every row](prove/{'/'.join(path.replace(os.sep, '/').split('/')[-3:])})).")
+    return ""
+
+
 def cuts(): return lost(FIRST)
 def more(): return lost([(kind, pool) for kind in DEATHS for pool in (FAR, NEAR) if (kind, pool) not in FIRST])
 
@@ -79,7 +89,7 @@ def rates():
 
 def parts():
     """What each of the two parts keeps without the other."""
-    cell = {(kind, side, what): v for _, (kind, side, what), v in each(r"(silent|copy), (.+): (told|gone)")}
+    cell = {(kind, side, what): v for _, (kind, side, what), v in each(r"each part, (silent|copy), (.+): (told|gone)")}
     sides = (PLAIN, "replies held, nothing set aside", "copies set aside, replies not held", WITH)
     return table([(DEATHS[kind], *[f"**{sum(cell[kind, side, 'gone']):,}** of {sum(cell[kind, side, 'told']):,}" for side in sides]) for kind in ("silent", "copy") if (kind, PLAIN, "told") in cell])
 
@@ -125,19 +135,20 @@ def proof():
 
 def runs():
     """Where it can be looked up, if it is known."""
-    where, run = os.environ.get("GITHUB_REPO"), {r["about"].get("run") for p, r in found.items() if p not in short}
+    where, run = os.environ.get("GITHUB_REPO"), {r["about"].get("run") for p, r in found.items() if p not in short and PLAIN not in r}
     return f", the logs [here](https://github.com/{where}/actions/runs/{run.pop()})" if where and len(run) == 1 else ""
 
 
 def server():
-    has = {(r["about"]["server"]["cores"], r["about"]["server"]["memory_gib"], r["about"]["virtax"]) for r in found.values() if "server" in r["about"]}
-    if len(has) != 1: print(f"not one kind of server: {has}"); return ""
-    cores, memory, version = has.pop()
-    return f"Every number on this page comes from `prove/`, run on GitHub's hosted runners ({cores} cores, {memory} GiB of memory, nested virtualisation) with virtax {version}. The raw results are in `prove/numbers/`{runs()}."
+    has = [r["about"]["server"] for r in found.values() if "server" in r["about"]]
+    if not has: return ""
+    cores, memory = (" or ".join(map(str, sorted({one[what] for one in has}))) for what in ("cores", "memory_gib"))
+    return (f"Every number on this page comes from `prove/`, run on GitHub's hosted runners ({cores} cores, {memory} GiB of memory, nested virtualisation) with virtax {next(iter(made))[1]}. "
+            f"The raw results are in `prove/numbers/`{runs()}.")
 
 
 with open(README, encoding="utf-8") as f: text = f.read()
-for name, make in dict(cuts=cuts, total=total, more=more, rates=rates, order=order, parts=parts, proof=proof, cost=cost, stream=stream, server=server).items():
+for name, make in dict(picture=picture, cuts=cuts, total=total, more=more, rates=rates, order=order, parts=parts, proof=proof, cost=cost, stream=stream, server=server).items():
     body = make(); print(f"== {name}\n{body}\n")
     if not body and "partly" not in sys.argv: sys.exit(f"nothing was found for `{name}`")
     text, n = re.subn(rf"<!-- {name} -->\n(?:.*?<!-- /{name} -->\n)?", lambda m: f"<!-- {name} -->\n{body}\n<!-- /{name} -->\n", text, flags=re.S)

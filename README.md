@@ -10,6 +10,8 @@ Making every flush wait for the pool would close that, at the price of a wait pe
 
 ![Every acknowledged row of one run, as a dot. With plain virtax the last of them are missing after the server's death; with aftersync none is.](docs/one-death.png)
 
+<!-- picture -->
+
 Eight clients in a network namespace of their own add rows to an unmodified Postgres in a virtax machine, and write down every row that was acknowledged. The server dies while they do. It comes back, the machine starts, and we count which acknowledged rows are missing. Plain virtax and aftersync take turns on the same server.
 
 Each cell says how many acknowledged rows were **lost**, of how many, added up over the deaths in the last column.
@@ -52,7 +54,7 @@ Here a program writes numbered 64 KiB records and flushes each before the next. 
 
 **A local copy that is shorter than the pool's.** After a power cut, virtax opens the copy of a layer on the server's own disk if there is one. Nothing had synced that copy, so it may end earlier than the pool's, and a server can lose rows that had long been safe in the pool. Before the storage server starts, `aftersync mend` sets such a copy aside, and virtax reads the layer from the pool. The copy is kept for a day.
 
-Holding replies does not help against that, and setting copies aside does not help when the pool is behind. Each loses what the other keeps:
+Holding replies does not help against that, and setting copies aside does not help when the pool is behind. Each loses what the other keeps. Here the pool is 10 ms away, and every cell adds up two deaths:
 
 | How the server dies | Neither | Replies held only | Copies set aside only | Both |
 |---|---|---|---|---|

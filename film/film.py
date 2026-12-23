@@ -7,7 +7,7 @@ import json, re, sys, threading, time
 from logs import behind
 from node import *
 from pg import *
-from vx import vx
+from vx import ABOUT, vx
 
 OUT, KIND, LONG, takes = sys.argv[1], sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 6, {}
 
@@ -33,4 +33,5 @@ def one(on):
 
 one_disk(); time.sleep(8); pool(os.environ.get("FAR") or 0)
 for on in (False, True): one(on)
-json.dump(takes, open(OUT, "w"))
+ABOUT.update(ended=True, good=takes[WITH]["gone"] == 0 and takes[WITH]["sound"] == "yes")
+with open(OUT, "w") as f: json.dump(dict(about=ABOUT, **takes), f)

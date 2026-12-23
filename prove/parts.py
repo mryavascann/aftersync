@@ -54,7 +54,7 @@ try:
         for k in range(TIMES):
             for side in SIDES if k % 2 == 0 else SIDES[::-1]:
                 r = one(kind, side, k); found.setdefault((kind, side), []).append(r); good &= side != WITH or r["gone"] == 0 and r["sound"] == "yes"
-                for what in ("told", "gone", "sound", "behind_kib"): rec(f"{kind}, {side}: {what}", [x[what] for x in found[kind, side]])
+                for what in ("told", "gone", "sound", "behind_kib"): rec(f"each part, {kind}, {side}: {what}", [x[what] for x in found[kind, side]])
     for far in FARS:
         pool(far); ours = Ours(True); fresh(); reached(); clients = Load(f"/tmp/far{far}.tsv"); time.sleep(12); clients.all_answered(); clients.stop(); ours.reboot()
         took = sorted(t * 1e3 for *_, t in told(f"/tmp/far{far}.tsv"))
