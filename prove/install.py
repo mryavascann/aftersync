@@ -42,11 +42,20 @@ def left():
     """Whatever of ours is still in the kernel or on the disk."""
     found = [l for l in host(f"ls -d {ASIDE} /sys/fs/bpf/aftersync /var/lib/aftersync /usr/local/bin/aftersync /etc/systemd/system/*aftersync* 2>/dev/null").splitlines() if l]
     found += re.findall(r"\b(?:as|ab)\d+(?=@)", host("ip -br link"))
+    found += [f"still running: {p}" for p in host("pgrep -x aftersync").split()]
     return found + [l for l in host("tc qdisc show; bpftool prog list 2>/dev/null").splitlines() if "aftersync" in l]
+
+
+def refused():
+    """The storage server requires the unit that mends: whoever stops that one by hand would stop every machine's disk."""
+    said = host("systemctl stop aftersync-mend"); must("systemctl is-active virtax-storage aftersync-mend")
+    if "refused" not in said: raise RuntimeError(f"the unit that mends let itself be stopped: {said}")
+    return said
 
 
 def in_order():
     """Shuts the server down as systemd does, and comes up as after a boot."""
+    by_hand()
     for m in (M, NEIGHBOUR): vx("machine", "stop", m, "--wait")
     must(f"systemctl stop aftersync {UNITS}"); must("systemctl stop aftersync-mend"); noted = os.path.exists(f"{HOME}/closed")
     other_boot(); host(f"{OURS} off")
@@ -63,6 +72,7 @@ try:
     step("our program killed", lambda: must("systemctl kill -s KILL aftersync && sleep 2 && systemctl is-active aftersync"))
     step("the storage server started again", lambda: must("systemctl restart virtax-storage && systemctl is-active aftersync && journalctl -u aftersync-mend -n 2 --no-pager -o cat"), settle=6)
     step("the storage server killed", lambda: must("systemctl kill -s KILL virtax-storage"), settle=6)
+    step("the unit that mends asked to stop", refused)
     rec("set aside by all this", set_aside())
     step("nothing done", lambda: "")
     for _ in range(3): step(f"a copy taken, {_ + 1}", lambda: vx("disk", "copy", BOOT) and "", settle=1)

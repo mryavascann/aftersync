@@ -32,11 +32,11 @@ def newer():
 
 def dies():
     """The server goes with all it had of its machines' disks, and boots again as an installed one does."""
-    kill_all(); host(f"systemctl kill -s KILL aftersync; systemctl stop {MINE}; rm -f {HOME}/closed; {OURS} off; rm -rf {LAYERS}/*"); other_boot()
+    kill_all(); host(f"systemctl kill -s KILL aftersync; systemctl stop {MINE}; rm -f {HOME}/closed; {OURS} off"); host(f"rm -rf {LAYERS}/*"); other_boot()
 
 
 def round_(on, k, meanwhile=lambda: None):
-    must(f"systemctl start {MINE}" if on else f"systemctl stop {MINE}; {OURS} off"); fresh(space="far" if SECOND else ""); reached()
+    must("./install.sh" if on else "./install.sh remove"); fresh(space="far" if SECOND else ""); reached()
     path = f"/tmp/two-{int(on)}{k}.tsv"; clients = Load(path); time.sleep(4 + k * .4); clients.all_answered(); meanwhile()
     left, gates = behind(), host(f"{OURS} status") if on else ""; dies(); clients.stop()
     pool(FAR); must(f"systemctl start {UNITS}" + (" aftersync" if on else "")); ready()
@@ -53,6 +53,7 @@ def rounds(name, times, meanwhile=lambda: None):
 
 
 good, SECOND = True, False
+by_hand()
 try:
     rec("at first", dict(release=release(), installed=must("./install.sh").splitlines()[-1], fits=must(f"{OURS} check")))
     reached(); path = "/tmp/before.tsv"; clients = Load(path); time.sleep(3); clients.all_answered(); clients.stop(); print(newer()); ready(); r = after(path)
@@ -69,11 +70,11 @@ try:
         host("nohup bash prove/far.sh 14000 >/dev/null 2>&1 &"); time.sleep(8)
     if FAR != "0":
         rounds("the pool silent for 8 s, then the server gone", 1, silence)
-        must(f"systemctl start {MINE}"); fresh(space="far"); reached(); clients = Load("/tmp/stall.tsv"); time.sleep(2); silence(); time.sleep(20); pool(FAR); time.sleep(8); clients.stop(); r = after("/tmp/stall.tsv")
+        must("./install.sh"); fresh(space="far"); reached(); clients = Load("/tmp/stall.tsv"); time.sleep(2); silence(); time.sleep(20); pool(FAR); time.sleep(8); clients.stop(); r = after("/tmp/stall.tsv")
         rec("the pool silent for a while", dict(said=[line for line in said(40).splitlines() if "waited" in line or "leaves again" in line][-2:], told=r["told"], gone=r["gone"])); good &= r["gone"] == 0
 
     # A third disk, that has something in it and is not written any more, does not keep the machine from being heard.
-    must(f"systemctl start {MINE}"); idle = vx("disk", "create", "1G", "--name", "idle")["id"]; vx("disk", "wait", idle, js=False); vx("machine", "plug", M, "block", "idle", idle)
+    must("./install.sh"); idle = vx("disk", "create", "1G", "--name", "idle")["id"]; vx("disk", "wait", idle, js=False); vx("machine", "plug", M, "block", "idle", idle)
     ex(M, "sh", "-c", r"""for i in $(seq 60); do for d in /sys/block/vd*; do n=${d##*/}; grep -q "^/dev/$n" /proc/mounts || [ $(cat $d/size) != 2097152 ] || last=$n; done; [ -b "/dev/$last" ] && break; sleep .25; done
         [ -b "/dev/$last" ] || { grep . /sys/block/*/size; ls -l /dev/vd*; cat /proc/mounts; exit 1; } >&2; dd if=/dev/urandom of=/dev/$last bs=1M count=32 conv=fsync""")
     r = round_(True, 9); good &= r["gone"] == 0

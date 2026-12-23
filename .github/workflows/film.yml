@@ -1,0 +1,24 @@
+name: film
+on: { push: { branches: [main], paths: ["film/record.sh"] } }
+permissions: { contents: read }
+jobs:
+  film:
+    strategy: { fail-fast: false, matrix: { what: [gone-1, gone-5, alone-1, terminal] } }
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: build
+        run: |
+          (sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL) &
+          sudo apt-get -qq update && sudo apt-get -qq install -y clang libbpf-dev libelf-dev zlib1g-dev >/dev/null
+          cargo build --release 2>&1 | tail -3; wait
+          sudo pip install -q --break-system-packages --root-user-action=ignore 'psycopg[binary]'
+      - name: node
+        run: sudo bash prove/far.sh make; POOL_FILE=/var/lib/virtax-pool/pool.img POOL=20GiB WAN=1 bash prove/node.sh
+      - name: record
+        run: bash film/record.sh ${{ matrix.what }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "${{ matrix.what }}", path: out, if-no-files-found: ignore }

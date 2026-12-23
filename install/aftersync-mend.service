@@ -3,6 +3,8 @@ Description=After the server died, have virtax read what was open from the pool
 Documentation=https://github.com/mryavascann/aftersync
 RequiresMountsFor=/var/lib/virtax /var/lib/aftersync
 Before=virtax-storage.service
+# The storage server requires this, so stopping it by hand would stop every machine's disk. It stops when the server does.
+RefuseManualStop=yes
 
 [Service]
 Type=oneshot

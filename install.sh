@@ -10,12 +10,13 @@ stop() { printf 'aftersync is not installed: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || stop "run it as root"
 
 if [ "${1:-}" = remove ]; then
-  # First the links, then the units: the storage server requires the second one, and would be stopped with it.
+  # The second one is stopped only once systemd has forgotten that the storage server requires it, or both would stop.
   systemctl disable --quiet aftersync.service aftersync-mend.service 2>/dev/null || true
-  systemctl daemon-reload
-  systemctl stop aftersync.service aftersync-mend.service 2>/dev/null || true
+  systemctl stop aftersync.service 2>/dev/null || true
+  rm -f "$UNITS/aftersync.service" "$UNITS/aftersync-mend.service"; systemctl daemon-reload
+  systemctl stop aftersync-mend.service 2>/dev/null || true
   [ ! -x "$BIN" ] || "$BIN" off
-  rm -f "$BIN" "$UNITS/aftersync.service" "$UNITS/aftersync-mend.service"; systemctl daemon-reload; rm -rf /var/lib/aftersync /var/lib/virtax/storage/aftersync-aside
+  rm -f "$BIN"; rm -rf /var/lib/aftersync /var/lib/virtax/storage/aftersync-aside
   say "aftersync is gone; what machines say leaves at once again"; exit 0
 fi
 

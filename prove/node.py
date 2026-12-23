@@ -67,6 +67,11 @@ def other_boot():
     os.utime(path, ns=(at.st_atime_ns, at.st_mtime_ns))
 
 
+def by_hand():
+    """Lets us stop the unit that mends, as systemd does when a server goes down. A server's owner is refused that."""
+    must("""mkdir -p /run/systemd/system/aftersync-mend.service.d && printf '[Unit]\nRefuseManualStop=no\n' > /run/systemd/system/aftersync-mend.service.d/by-hand.conf && systemctl daemon-reload""")
+
+
 def one_disk():
     """What aftersync notes is on the disk that dies, as on a server that has one."""
     os.makedirs(f"{KEEP}/.aftersync", exist_ok=True); os.makedirs(HOME, exist_ok=True)
