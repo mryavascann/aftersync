@@ -33,10 +33,10 @@ Each cell says how many acknowledged rows were **lost**, of how many, added up o
 <!-- /cuts -->
 
 <!-- total -->
-With aftersync the server died 54 times in all, in this table and the folded one below, with 256,446 acknowledged rows. None was lost.
+With aftersync the server died 56 times in all, in this table and the folded one below, with 257,555 acknowledged rows. None was lost.
 <!-- /total -->
 
-"Disk lost" deletes everything the storage server had on the server's own disk, and virtax reads the machine's disk from the pool again. A "power cut" leaves the server's disk, with only what had been synced to it. We simulate one: the file system is shut down without writing anything more (`EXT4_IOC_SHUTDOWN`), every virtax process is killed, the file system is mounted again and virtax starts. That can lose far more than a lost disk, because virtax then trusts its local copy, [which may be much older than the pool's](#two-holes-we-found-on-the-way).
+"Disk lost" deletes every layer that the storage server kept on the server's own disk: what only this server had is gone, and virtax reads the machine's disk from the pool. (A storage server that has lost its whole directory [refuses the disk at first](#when-the-servers-own-disk-is-gone).) A "power cut" leaves the server's disk, with only what had been synced to it. We simulate one: the file system is shut down without writing anything more (`EXT4_IOC_SHUTDOWN`), every virtax process is killed, the file system is mounted again and virtax starts. That can lose far more than a lost disk, because virtax then trusts its local copy, [which may be much older than the pool's](#two-holes-we-found-on-the-way).
 
 <details><summary>More ways to die, and the same ones with the pool elsewhere</summary>
 
@@ -44,6 +44,7 @@ With aftersync the server died 54 times in all, in this table and the folded one
 |---|---|---|---|---|
 <!-- more -->
 | Disk lost | beside the server | **6,400** of 91,210 | **0** of 52,030 | 5 |
+| All of the storage server's directory lost, and virtax then told to go on from the pool | 10 ms away | **102** of 24,283 | **0** of 1,109 | 2 |
 | Power cut | beside the server | **14,950** of 58,644 | **0** of 31,728 | 4 |
 | Power cut, right after the disk was copied | beside the server | **22,110** of 48,150 | **0** of 37,354 | 4 |
 | Power cut, one second after the pool had everything | 10 ms away | **0** of 22,349 | **0** of 1,747 | 2 |
@@ -121,7 +122,7 @@ power cut after a copy                with aftersync              454        0  
 <!-- /proof -->
 
 <!-- server -->
-Every number on this page comes from `prove/`, run on GitHub's hosted runners (2 cores, 8 GiB of memory, nested virtualisation) with virtax 0.1.18. The raw results are in `prove/numbers/`, the logs [here](https://github.com/mryavascann/aftersync/actions/runs/51263422284).
+Every number on this page comes from `prove/`, run on GitHub's hosted runners (2 cores, 8 GiB of memory, nested virtualisation) with virtax 0.1.18. The raw results are in `prove/numbers/`, the logs [here](https://github.com/mryavascann/aftersync/actions/runs/51263422284) [and here](https://github.com/mryavascann/aftersync/actions/runs/51274693422).
 <!-- /server -->
 
 ## Put it on a node
@@ -154,6 +155,16 @@ It is one Rust program with its eBPF inside, and two systemd units.
 | The pool stops answering | Machines run on, and their replies wait. After 10 s the log names the machine and how much it waits for. There is no time limit: a reply released early could acknowledge a row that is then lost. `aftersync off` releases everything at once. With or without aftersync, virtax makes a machine's writes wait when too much is not in the pool yet. |
 | aftersync cannot read or do something | It logs that once, tries again, and holds only the machine concerned. |
 | aftersync is installed, switched off or upgraded | Replies sent while a machine has no gate are not protected: they carry the same risk as on plain virtax. `aftersync status` names every machine without a gate, and says when the pool has not yet caught up with what was written before there was one. |
+
+### When the server's own disk is gone
+
+A storage server that comes up with nothing of what it had does not serve a disk that was open there. [Its log says why](https://github.com/boxd-sh/virtax/blob/v0.1.18/worker/storage/src/engine/engine.rs#L2307): "what the pool has of it may lack its newest writes". virtax cannot know whether it does. With aftersync the pool lacks nothing that a client was told of, as long as every machine had its gate. So you can go on from there. On the new disk, before the storage server starts:
+
+```bash
+sudo mkdir -p /var/lib/virtax/storage/layers     # with this directory there, the storage server does not take its store for a new one
+```
+
+That is one of the deaths in the folded table above: virtax refused the disk every time, and with that directory there it read the disk from the pool.
 
 ## How it works
 

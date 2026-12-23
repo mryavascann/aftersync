@@ -36,7 +36,7 @@ def middle(xs): return sorted(xs)[len(xs) // 2]
 
 # How the server died, and what the results call it; and where the pool was in the deaths that the first table has. The others are below it.
 LOST, WHOLE = "(told|told and gone|the table and its index are whole)", "the table and its index are whole"
-DEATHS = {"gone": "Disk lost", "silent": "Disk lost, when the pool had not answered for 3 s", "power": "Power cut", "copy": "Power cut, right after the disk was copied", "quiet": "Power cut, one second after the pool had everything",
+DEATHS = {"gone": "Disk lost", "store": "All of the storage server's directory lost, and virtax then told to go on from the pool", "silent": "Disk lost, when the pool had not answered for 3 s", "power": "Power cut", "copy": "Power cut, right after the disk was copied", "quiet": "Power cut, one second after the pool had everything",
           "alone": "Disk lost, with aftersync's own program killed before", "a database on two disks": "Disk lost, with the database on two disks", "the pool silent for 8 s, then the server gone": "Disk lost, when the pool had not answered for 8 s",
           "stuck": "Power cut, when the pool had not answered for 6 s and the disk was copied twice meanwhile",
           "whole": "Two power cuts: before the first the disk is copied twice, the pool does not answer and aftersync's program is killed; after it all of the disk is read and more is written", "redis": "Disk lost, with Redis (`appendfsync always`) in place of Postgres", "gitea": "Disk lost, with Gitea in place of Postgres, and issues in place of rows"}
@@ -140,9 +140,11 @@ def proof():
 
 
 def runs():
-    """Where it can be looked up, if it is known."""
-    where, run = os.environ.get("GITHUB_REPO"), {r["about"].get("run") for p, r in found.items() if p not in short and PLAIN not in r}
-    return f", the logs [here](https://github.com/{where}/actions/runs/{run.pop()})" if where and len(run) == 1 else ""
+    """Where it can be looked up, if it is known: the run with the most of the results first."""
+    where, made_in = os.environ.get("GITHUB_REPO"), [r["about"].get("run") for p, r in found.items() if p not in short and PLAIN not in r]
+    if not where or None in made_in: return ""
+    links = [f"[{'here' if i == 0 else 'and here'}](https://github.com/{where}/actions/runs/{run})" for i, run in enumerate(sorted(set(made_in), key=lambda run: -made_in.count(run)))]
+    return f", the logs {' '.join(links)}"
 
 
 def server():
