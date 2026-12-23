@@ -1518,7 +1518,7 @@ fn off_lets_all_go_though_it_cannot_be_noted() {
     still("-i");
     assert!(String::from_utf8_lossy(&off.stderr).contains("loose"), "it says what it could not do: {off:?}");
     machine.say(2);
-    assert_eq!(machine.heard(SOON), [2]);
+    assert_eq!(machine.heard(SOON), [1, 2]);
 }
 
 /// The pool was slow as the server was shut down, and one of its machines is not started again: the storage server brings to

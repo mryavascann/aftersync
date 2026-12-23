@@ -263,29 +263,42 @@ impl Kernel {
         if let Some(kernel) = Self::going_on(pins, directory)? {
             return Ok(kernel);
         }
-        Self::off(pins).context("take away what an earlier one left")?;
+        // What waits there is dropped. It is sent again, and waits at the new gates then for what it needs.
+        Self::take_away(pins).context("take away what an earlier one left")?;
         Self::load(pins, place(directory)?).with_context(|| format!("load the kernel side into {}", pins.display()))?;
         Self::open(pins)
     }
 
-    /// Takes everything out of the kernel that is pinned under `pins`, whichever build it is of and however much of it there
-    /// is: what says that it is whole first, then what waits is let go, then what stands at the taps goes, then their queues'
-    /// cards, then the programs and what they kept. Cut short, it is done again by the next one.
+    /// Lets go of all that waits, and takes everything out of the kernel.
     pub fn off(pins: &Path) -> anyhow::Result<()> {
-        if !pins.try_exists().with_context(|| pins.display().to_string())? {
-            return Ok(());
+        if pins.try_exists().with_context(|| pins.display().to_string())? {
+            Self::not_whole(pins)?;
+            if let Err(error) = Self::open(pins).and_then(|kernel| kernel.release()) {
+                eprintln!("what waited is dropped, and TCP sends it again after a while: {error:#}");
+            }
         }
+        Self::take_away(pins)
+    }
+
+    /// Nobody goes on with it from here on.
+    fn not_whole(pins: &Path) -> anyhow::Result<()> {
         for entry in std::fs::read_dir(pins)? {
             let entry = entry?;
             if entry.file_name().to_string_lossy().starts_with("build-") {
                 std::fs::remove_dir(entry.path())?;
             }
         }
-        if let Ok(kernel) = Self::open(pins)
-            && let Err(error) = kernel.release()
-        {
-            eprintln!("what waited is dropped, and TCP sends it again after a while: {error:#}");
+        Ok(())
+    }
+
+    /// Takes everything out of the kernel that is pinned under `pins`, whichever build it is of and however much of it there
+    /// is: what says that it is whole first, then what stands at the taps, then their queues' cards with what waits there, then
+    /// the programs and what they kept. Cut short, it is done again by the next one.
+    fn take_away(pins: &Path) -> anyhow::Result<()> {
+        if !pins.try_exists().with_context(|| pins.display().to_string())? {
+            return Ok(());
         }
+        Self::not_whole(pins)?;
         let taps: BTreeSet<u32> = linked(pins, "leaving-").chain(linked(pins, "back-")).collect();
         for tap in linked(pins, "leaving-") {
             std::fs::remove_file(pins.join(format!("links/leaving-{tap}")))?;
