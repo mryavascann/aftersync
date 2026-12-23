@@ -1,0 +1,53 @@
+{
+ "about": {
+  "commit": "3d8415f",
+  "virtax": "0.1.18",
+  "server": {
+   "cores": 2,
+   "memory_gib": 8
+  },
+  "run": "51263422284",
+  "asked": [
+   "cuts"
+  ],
+  "began": "2026-12-23 06:15:01",
+  "ended": true,
+  "a_synced_write_to_the_pool_ms": 0.16,
+  "good": true
+ },
+ "nextcloud, only its machine died, plain virtax": {
+  "told": 39,
+  "gone": 39,
+  "behind_kib": 0
+ },
+ "gitea, plain virtax: told": [
+  131,
+  120,
+  119
+ ],
+ "gitea, plain virtax: told and gone": [
+  0,
+  0,
+  0
+ ],
+ "gitea, plain virtax: KiB the pool did not have when it died": [
+  0,
+  0,
+  156
+ ],
+ "gitea, with aftersync: told": [
+  124,
+  123,
+  126
+ ],
+ "gitea, with aftersync: told and gone": [
+  0,
+  0,
+  0
+ ],
+ "gitea, with aftersync: KiB the pool did not have when it died": [
+  0,
+  100,
+  0
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "about": {
+  "commit": "3d8415f",
+  "virtax": "0.1.18",
+  "server": {
+   "cores": 2,
+   "memory_gib": 8
+  },
+  "run": "51263422284",
+  "asked": [
+   "6"
+  ],
+  "began": "2026-12-23 06:17:01",
+  "ended": true,
+  "good": true
+ },
+ "copies of a running machine: frames that had left before its gate": [],
+ "one machine asleep and awake: frames that had left before its gate": []
+}

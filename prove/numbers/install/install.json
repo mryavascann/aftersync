@@ -1,0 +1,217 @@
+{
+ "about": {
+  "commit": "3d8415f",
+  "virtax": "0.1.18",
+  "server": {
+   "cores": 2,
+   "memory_gib": 8
+  },
+  "run": "51263422284",
+  "asked": [],
+  "began": "2026-12-23 06:15:16",
+  "ended": true,
+  "good": true
+ },
+ "nothing done, plain virtax": {
+  "told": 8857,
+  "gone": 0,
+  "nobody_answered_ms": 7,
+  "wait_ms": 3.82,
+  "neighbour": {
+   "told": 9700,
+   "gone": 0,
+   "nobody_answered_ms": 7,
+   "wait_ms": 3.46
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "a copy taken, plain virtax, 1": {
+  "told": 5333,
+  "gone": 0,
+  "nobody_answered_ms": 8,
+  "wait_ms": 3.73,
+  "neighbour": {
+   "told": 5352,
+   "gone": 0,
+   "nobody_answered_ms": 7,
+   "wait_ms": 3.75
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "a copy taken, plain virtax, 2": {
+  "told": 5177,
+  "gone": 0,
+  "nobody_answered_ms": 13,
+  "wait_ms": 3.85,
+  "neighbour": {
+   "told": 5551,
+   "gone": 0,
+   "nobody_answered_ms": 9,
+   "wait_ms": 3.6
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "installed": {
+  "told": 9884,
+  "gone": 0,
+  "nobody_answered_ms": 204,
+  "wait_ms": 4.12,
+  "neighbour": {
+   "told": 9765,
+   "gone": 0,
+   "nobody_answered_ms": 211,
+   "wait_ms": 4.13
+  },
+  "took_s": 1.2,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "our program killed": {
+  "told": 12268,
+  "gone": 0,
+  "nobody_answered_ms": 99,
+  "wait_ms": 3.86,
+  "neighbour": {
+   "told": 11345,
+   "gone": 0,
+   "nobody_answered_ms": 211,
+   "wait_ms": 4.24
+  },
+  "took_s": 2.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "the storage server started again": {
+  "told": 15043,
+  "gone": 0,
+  "nobody_answered_ms": 1630,
+  "wait_ms": 3.63,
+  "neighbour": {
+   "told": 15366,
+   "gone": 0,
+   "nobody_answered_ms": 1586,
+   "wait_ms": 3.57
+  },
+  "took_s": 1.5,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "the storage server killed": {
+  "told": 8250,
+  "gone": 0,
+  "nobody_answered_ms": 3208,
+  "wait_ms": 3.85,
+  "neighbour": {
+   "told": 7780,
+   "gone": 0,
+   "nobody_answered_ms": 3169,
+   "wait_ms": 4.05
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "the unit that mends asked to stop": {
+  "told": 9213,
+  "gone": 0,
+  "nobody_answered_ms": 26,
+  "wait_ms": 3.8,
+  "neighbour": {
+   "told": 9612,
+   "gone": 0,
+   "nobody_answered_ms": 9,
+   "wait_ms": 3.67
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "set aside by all this": [],
+ "nothing done": {
+  "told": 9696,
+  "gone": 0,
+  "nobody_answered_ms": 35,
+  "wait_ms": 3.53,
+  "neighbour": {
+   "told": 9629,
+   "gone": 0,
+   "nobody_answered_ms": 14,
+   "wait_ms": 3.59
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "a copy taken, 1": {
+  "told": 5131,
+  "gone": 0,
+  "nobody_answered_ms": 37,
+  "wait_ms": 3.84,
+  "neighbour": {
+   "told": 5517,
+   "gone": 0,
+   "nobody_answered_ms": 28,
+   "wait_ms": 3.62
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "a copy taken, 2": {
+  "told": 5060,
+  "gone": 0,
+  "nobody_answered_ms": 19,
+  "wait_ms": 4.04,
+  "neighbour": {
+   "told": 5375,
+   "gone": 0,
+   "nobody_answered_ms": 10,
+   "wait_ms": 3.77
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "a copy taken, 3": {
+  "told": 4829,
+  "gone": 0,
+  "nobody_answered_ms": 22,
+  "wait_ms": 4.2,
+  "neighbour": {
+   "told": 5270,
+   "gone": 0,
+   "nobody_answered_ms": 52,
+   "wait_ms": 3.86
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "shut down in order": {
+  "told": 6338,
+  "gone": 0,
+  "set_aside": []
+ },
+ "taken away": {
+  "told": 9924,
+  "gone": 0,
+  "nobody_answered_ms": 12,
+  "wait_ms": 4.0,
+  "neighbour": {
+   "told": 9822,
+   "gone": 0,
+   "nobody_answered_ms": 11,
+   "wait_ms": 4.04
+  },
+  "took_s": 1.1,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "left of it": []
+}

@@ -1,0 +1,115 @@
+{
+ "about": {
+  "commit": "3d8415f",
+  "virtax": "0.1.18",
+  "server": {
+   "cores": 2,
+   "memory_gib": 8
+  },
+  "run": null,
+  "asked": [
+   "silentx1",
+   "copyx1"
+  ],
+  "began": "2026-12-23 06:14:59",
+  "ended": true,
+  "a_synced_write_to_the_pool_ms": 10.14,
+  "good": true
+ },
+ "silent, plain virtax: told": [
+  31349
+ ],
+ "silent, plain virtax: told and gone": [
+  16666
+ ],
+ "silent, plain virtax: the table and its index are whole": [
+  "yes"
+ ],
+ "silent, plain virtax: KiB the pool did not have when it died": [
+  108252
+ ],
+ "silent, plain virtax: how far back the loss goes, ms": [
+  3033
+ ],
+ "silent, plain virtax: rows a second": [
+  5277
+ ],
+ "silent, plain virtax: a client waits, ms": [
+  1.38
+ ],
+ "silent, plain virtax: until the database takes connections again, s": [
+  10.5
+ ],
+ "silent, with aftersync: told": [
+  454
+ ],
+ "silent, with aftersync: told and gone": [
+  0
+ ],
+ "silent, with aftersync: the table and its index are whole": [
+  "yes"
+ ],
+ "silent, with aftersync: KiB the pool did not have when it died": [
+  192
+ ],
+ "silent, with aftersync: how far back the loss goes, ms": [
+  0
+ ],
+ "silent, with aftersync: rows a second": [
+  159
+ ],
+ "silent, with aftersync: a client waits, ms": [
+  42.53
+ ],
+ "silent, with aftersync: until the database takes connections again, s": [
+  9.0
+ ],
+ "copy, plain virtax: told": [
+  14857
+ ],
+ "copy, plain virtax: told and gone": [
+  14857
+ ],
+ "copy, plain virtax: the table and its index are whole": [
+  "yes"
+ ],
+ "copy, plain virtax: KiB the pool did not have when it died": [
+  268
+ ],
+ "copy, plain virtax: how far back the loss goes, ms": [
+  2873
+ ],
+ "copy, plain virtax: rows a second": [
+  5171
+ ],
+ "copy, plain virtax: a client waits, ms": [
+  1.43
+ ],
+ "copy, plain virtax: until the database takes connections again, s": [
+  10.1
+ ],
+ "copy, with aftersync: told": [
+  454
+ ],
+ "copy, with aftersync: told and gone": [
+  0
+ ],
+ "copy, with aftersync: the table and its index are whole": [
+  "yes"
+ ],
+ "copy, with aftersync: KiB the pool did not have when it died": [
+  72
+ ],
+ "copy, with aftersync: how far back the loss goes, ms": [
+  0
+ ],
+ "copy, with aftersync: rows a second": [
+  161
+ ],
+ "copy, with aftersync: a client waits, ms": [
+  41.5
+ ],
+ "copy, with aftersync: until the database takes connections again, s": [
+  9.6
+ ]
+}

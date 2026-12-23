@@ -1,0 +1,150 @@
+{
+ "about": {
+  "commit": "3d8415f",
+  "virtax": "0.1.18",
+  "server": {
+   "cores": 2,
+   "memory_gib": 8
+  },
+  "run": "51263422284",
+  "asked": [
+   "/tmp/waits/virtax-worker"
+  ],
+  "began": "2026-12-23 06:15:15",
+  "ended": true,
+  "a_synced_write_to_the_pool_ms": 10.08,
+  "good": true
+ },
+ "nextcloud, plain virtax, ms, 1": {
+  "median": 213.9,
+  "p90": 223.6,
+  "worst": 246.2,
+  "n": 25,
+  "flushes_each": 40.8
+ },
+ "gitea, plain virtax, ms, 1": {
+  "median": 46.8,
+  "p90": 60.6,
+  "worst": 104.5,
+  "n": 25,
+  "flushes_each": 24.2
+ },
+ "postgres, plain virtax, ms, 1": {
+  "median": 1.1,
+  "p90": 1.6,
+  "worst": 14.1,
+  "n": 51013,
+  "flushes_each": 0.3,
+  "a_second": 6424
+ },
+ "nextcloud, with aftersync, ms, 1": {
+  "median": 247.4,
+  "p90": 261.6,
+  "worst": 590.9,
+  "n": 25,
+  "flushes_each": 40.9
+ },
+ "gitea, with aftersync, ms, 1": {
+  "median": 68.8,
+  "p90": 86.6,
+  "worst": 105.0,
+  "n": 25,
+  "flushes_each": 25.0
+ },
+ "postgres, with aftersync, ms, 1": {
+  "median": 20.4,
+  "p90": 21.8,
+  "worst": 324.6,
+  "n": 2920,
+  "flushes_each": 0.5,
+  "a_second": 371
+ },
+ "nextcloud, with aftersync, ms, 2": {
+  "median": 244.2,
+  "p90": 271.8,
+  "worst": 296.5,
+  "n": 25,
+  "flushes_each": 40.8
+ },
+ "gitea, with aftersync, ms, 2": {
+  "median": 67.6,
+  "p90": 117.0,
+  "worst": 233.3,
+  "n": 25,
+  "flushes_each": 25.1
+ },
+ "postgres, with aftersync, ms, 2": {
+  "median": 20.3,
+  "p90": 21.6,
+  "worst": 149.5,
+  "n": 3009,
+  "flushes_each": 0.5,
+  "a_second": 383
+ },
+ "nextcloud, plain virtax, ms, 2": {
+  "median": 219.8,
+  "p90": 227.6,
+  "worst": 231.5,
+  "n": 25,
+  "flushes_each": 40.9
+ },
+ "gitea, plain virtax, ms, 2": {
+  "median": 48.7,
+  "p90": 77.6,
+  "worst": 139.1,
+  "n": 25,
+  "flushes_each": 25.7
+ },
+ "postgres, plain virtax, ms, 2": {
+  "median": 1.1,
+  "p90": 1.6,
+  "worst": 90.3,
+  "n": 52273,
+  "flushes_each": 0.3,
+  "a_second": 6578
+ },
+ "nextcloud, every flush waits, ms, 1": {
+  "median": 1531.2,
+  "p90": 1570.7,
+  "worst": 1820.2,
+  "n": 25,
+  "flushes_each": 42.4
+ },
+ "gitea, every flush waits, ms, 1": {
+  "median": 488.5,
+  "p90": 721.0,
+  "worst": 779.4,
+  "n": 25,
+  "flushes_each": 13.6
+ },
+ "postgres, every flush waits, ms, 1": {
+  "median": 90.9,
+  "p90": 121.6,
+  "worst": 482.5,
+  "n": 657,
+  "flushes_each": 0.3,
+  "a_second": 84
+ },
+ "nextcloud, every flush waits, ms, 2": {
+  "median": 1018.0,
+  "p90": 1852.7,
+  "worst": 1910.5,
+  "n": 25,
+  "flushes_each": 42.3
+ },
+ "gitea, every flush waits, ms, 2": {
+  "median": 367.1,
+  "p90": 441.1,
+  "worst": 760.9,
+  "n": 25,
+  "flushes_each": 14.9
+ },
+ "postgres, every flush waits, ms, 2": {
+  "median": 42.2,
+  "p90": 44.1,
+  "worst": 93.2,
+  "n": 1443,
+  "flushes_each": 0.3,
+  "a_second": 184
+ }
+}

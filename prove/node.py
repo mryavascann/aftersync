@@ -163,6 +163,8 @@ def went_wrong(error):
     import traceback
     traceback.print_exception(error); rec("FAILED", repr(error)[:1500])
     print(host(f"tail -n 40 /tmp/aftersync.log; {OURS} status; vx machine list; systemctl --no-pager --plain list-units 'virtax*' 'aftersync*'; "
-               "journalctl -u aftersync -u virtax-storage -u virtax-worker -u virtax-control -p warning -n 40 --no-pager -o cat | cut -c1-400"))
+               "journalctl -u aftersync -u virtax-storage -u virtax-worker -u virtax-control -p warning -n 40 --no-pager -o cat | cut -c1-400; "
+               # What virtax warns of itself has no priority the journal knows.
+               "journalctl -u virtax-storage -u virtax-worker -n 3000 --no-pager -o cat | sed 's/\\x1b\\[[0-9;]*m//g' | grep -E ' (WARN|ERROR) |init (has|did|does) not' | tail -n 30 | cut -c1-600"))
     print(host("""for p in $(pgrep -f 'virtax-worker|virtax-vmm|aftersync run'); do echo "== $p $(tr '\\0' ' ' </proc/$p/cmdline | cut -c1-90)";
       for t in /proc/$p/task/*; do w=$(cat $t/wchan); s=$(awk '/^State/{print $2}' $t/status); case "$w" in futex_*|ep_poll|do_epoll*|hrtimer*|0) [ $s = D ] || continue;; esac; echo "$s $(cat $t/comm) $w"; done; done | cut -c1-200 | head -60; dmesg | tail -15"""))

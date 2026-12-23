@@ -1,0 +1,176 @@
+{
+ "about": {
+  "commit": "3d8415f",
+  "virtax": "0.1.18",
+  "server": {
+   "cores": 2,
+   "memory_gib": 8
+  },
+  "run": "51263422284",
+  "asked": [
+   "4"
+  ],
+  "began": "2026-12-23 06:15:45",
+  "ended": true,
+  "a_synced_write_to_the_pool_ms": 0.1,
+  "good": true
+ },
+ "plain virtax, nothing written, MB a second": {
+  "median": 516.0,
+  "worst": 488,
+  "all": [
+   488,
+   491,
+   513,
+   514,
+   514,
+   515,
+   517,
+   519,
+   520,
+   525,
+   525,
+   531
+  ]
+ },
+ "plain virtax, while it writes 16 KiB and flushes, again and again, MB a second": {
+  "median": 467.5,
+  "worst": 438,
+  "all": [
+   438,
+   451,
+   458,
+   459,
+   465,
+   467,
+   468,
+   473,
+   474,
+   479,
+   479,
+   488
+  ]
+ },
+ "with aftersync, nothing written, MB a second": {
+  "median": 510.5,
+  "worst": 474,
+  "all": [
+   474,
+   480,
+   492,
+   498,
+   498,
+   507,
+   514,
+   517,
+   517,
+   521,
+   521,
+   525
+  ]
+ },
+ "with aftersync, while it writes 16 KiB and flushes, again and again, MB a second": {
+  "median": 406.5,
+  "worst": 367,
+  "all": [
+   367,
+   396,
+   400,
+   403,
+   403,
+   406,
+   407,
+   411,
+   414,
+   414,
+   421,
+   426
+  ]
+ },
+ "plain virtax, nothing written: frames the server's kernel threw away, segments the machine sent again": [
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   0
+  ]
+ ],
+ "plain virtax, while it writes: frames the server's kernel threw away, segments the machine sent again": [
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   0
+  ]
+ ],
+ "with aftersync, nothing written: frames the server's kernel threw away, segments the machine sent again": [
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   0
+  ]
+ ],
+ "with aftersync, while it writes: frames the server's kernel threw away, segments the machine sent again": [
+  [
+   0,
+   11
+  ],
+  [
+   0,
+   64
+  ],
+  [
+   0,
+   3
+  ],
+  [
+   0,
+   79
+  ]
+ ],
+ "flushes a second meanwhile": {
+  "plain virtax": [
+   60,
+   62,
+   59,
+   61
+  ],
+  "with aftersync": [
+   68,
+   68,
+   64,
+   65
+  ]
+ }
+}
