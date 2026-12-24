@@ -10,6 +10,8 @@ for path in sys.argv[1:]:
             found.setdefault((HOW.get(m[1], m[1]), m[2]), {})[m[3]] = value
         elif m := re.fullmatch(rf"(\w+), {SIDES}, (\d+) ms after the new layer began", name):
             found.setdefault((f"{HOW.get(m[1], m[1])}, {m[3]} ms", m[2]), {})["order"] = [r["later_without_earlier"] for r in value if r["counts"]]
+        elif re.fullmatch(SIDES, name) and "rows" in value:      # a death with every row that a client was told of; the fourth number of each says whether it is still there
+            found[HOW[value["kind"]], name] = {"told": [len(value["rows"])], "told and gone": [sum(not row[3] for row in value["rows"])], "the table and its index are whole": [value["sound"]]}
 print(f"{'the server dies':<38}{'':<18}{'acknowledged':>13}{'lost':>9}   database intact")
 for (kind, side), v in found.items():
     if "told" in v: print(f"{kind:<38}{side:<18}{sum(v['told']):>13,}{sum(v['told and gone']):>9,}   {', '.join(sorted(set(map(str, v['the table and its index are whole']))))}")

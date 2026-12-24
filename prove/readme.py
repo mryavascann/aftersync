@@ -163,8 +163,8 @@ def proof():
 
 def runs():
     """Where it can be looked up, if it is known: the run with the most of the results first."""
-    where, made_in = os.environ.get("GITHUB_REPO"), [r["about"].get("run") for p, r in found.items() if p not in short and PLAIN not in r]
-    if not where or None in made_in: return ""
+    where, made_in = os.environ.get("GITHUB_REPO", "mryavascann/aftersync"), [r["about"].get("run") for p, r in found.items() if p not in short and PLAIN not in r]
+    if None in made_in: return ""
     links = [f"[{'here' if i == 0 else 'and here'}](https://github.com/{where}/actions/runs/{run})" for i, run in enumerate(sorted(set(made_in), key=lambda run: -made_in.count(run)))]
     return f", the logs {' '.join(links)}"
 
@@ -185,4 +185,5 @@ for name, make in dict(picture=picture, price=price, cuts=cuts, total=total, mor
     if n != 1: sys.exit(f"the README has {n} places for `{name}`")
 text, n = re.subn(r"In one of these deaths records .*? came back, and nothing in between\.", lambda m: gap() or m[0], text)
 if n != 1: sys.exit(f"the README has {n} places for the death that is told record by record")
+if gone := [p for p in re.findall(r"\bprove/[\w./-]*\w", text) if not os.path.exists(p)]: sys.exit(f"the README names files that are not there: {gone}")
 with open(README, "w", encoding="utf-8", newline="\n") as f: f.write(text)

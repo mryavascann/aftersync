@@ -20,6 +20,18 @@ aftersync does three things about that:
 The price is latency, and it depends on the pool. With one 10 ms away, a client of the Postgres below waits 42 ms for a row instead of 2. An upload to Nextcloud, with 41 flushes, takes 246 ms instead of 217, and 1,275 if every flush waits ([more of this](#what-it-costs)).
 <!-- /price -->
 
+## Check it
+
+The first two need only Python 3 and a clone of this repository, the third [a throwaway server](#see-it-yourself), and the last two a virtax node with [aftersync on it](#put-it-on-a-node).
+
+| We say | You run | You see | It takes |
+|---|---|---|---|
+| Plain virtax lost rows that a client saw acknowledged, and aftersync lost none | `python3 prove/table.py prove/numbers/silent-0/silent-0.json` | the two deaths of the picture, counted again from every row that a client was told of | 1 s |
+| The numbers on this page are what the experiments found | `python3 prove/readme.py prove/numbers; git diff --stat README.md` | the numbers made again from the raw results, and no difference. It refuses if a row was lost with aftersync. | 2 s |
+| **Kill the server:** no acknowledged row dies with it | `./prove.sh short` | four deaths on your own server, two of them with plain virtax, and what each one took | about 5 min |
+| **Kill our program:** the gate goes on holding and releasing | `sudo systemctl kill -s KILL aftersync; sudo aftersync status` | every machine still behind its gate, and a higher `WAITED` each time you ask. systemd starts the program again within seconds. | 1 s |
+| It comes and goes under running machines | `sudo ./install.sh remove; sudo ./install.sh` | every machine behind its gate again, and its connections still open | 4 s |
+
 ## What is lost when a server dies
 
 Eight clients in a network namespace of their own add rows to an unmodified Postgres in a virtax machine, and write down every row that was acknowledged. In the middle of that the server dies. It comes back, the machine starts, and we count which acknowledged rows are missing. Plain virtax and aftersync take turns on the same server.
