@@ -52,7 +52,7 @@ Each cell says how many acknowledged rows were **lost**, of how many, added up o
 <!-- /cuts -->
 
 <!-- total -->
-In this table and the folded one below, the server died 56 times with aftersync, with 257,555 acknowledged rows. None was lost.
+In this table and the folded one below, the server died 59 times with aftersync, with 257,555 acknowledged rows. None was lost.
 <!-- /total -->
 
 We simulate a power cut: the file system is shut down without writing anything more (`EXT4_IOC_SHUTDOWN`), every virtax process is killed, the file system is mounted again and virtax starts. That can lose far more than a lost disk, because virtax then opens its local copy, [which may lack what was written since it was last synced](#two-holes-we-found-on-the-way).
@@ -73,7 +73,7 @@ We simulate a power cut: the file system is shut down without writing anything m
 | Disk lost, with the database on two disks | 10 ms away | **496** of 86,068 | **0** of 3,183 | 3 |
 | Disk lost, when the pool had not answered for 8 s | 10 ms away | **52,855** of 79,203 | **0** of 1,527 | 1 |
 | Power cut, when the pool had not answered for 6 s and the disk was copied twice meanwhile | 10 ms away | **101,009** of 101,009 | **0** of 611 | 2 |
-| Two power cuts: before the first the disk is copied twice, the pool does not answer and aftersync's program is killed; after it all of the disk is read and more is written | beside the server | not run | **0** of 31,937 | 3 |
+| Two power cuts: before the first the disk is copied twice, the pool does not answer and aftersync's program is killed; after it all of the disk is read and more is written | beside the server | not run | **0** of 31,937 | 3 × 2 |
 | Disk lost, with Redis (`appendfsync always`) in place of Postgres | 10 ms away | **50** of 51,512 | **0** of 2,411 | 3 |
 | Disk lost, with Redis (`appendfsync always`) in place of Postgres | beside the server | **14** of 37,752 | **0** of 22,033 | 3 |
 | Disk lost, with Gitea in place of Postgres, and issues in place of rows | beside the server | **0** of 370 | **0** of 373 | 3 |
