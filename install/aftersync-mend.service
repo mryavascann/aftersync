@@ -1,11 +1,11 @@
 [Unit]
-Description=After the server died, have virtax read what was open from the pool
+Description=After the server died, see that virtax opens no layer that is shorter here than in the pool
 Documentation=https://github.com/mryavascann/aftersync
 RequiresMountsFor=/var/lib/virtax/storage /var/lib/aftersync
 Before=virtax-storage.service
 # The storage server requires this, so stopping it by hand would stop every machine's disk. It stops when the server does.
 RefuseManualStop=yes
-# Until the layers' disk is there it ends with an error, and what needs it asks for it every second.
+# Until the layers' disk is there it ends with an error, and aftersync.service, started again every second, asks for it each time.
 StartLimitIntervalSec=0
 
 [Service]

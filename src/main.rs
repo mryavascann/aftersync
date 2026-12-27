@@ -58,7 +58,7 @@ mod linux {
         On,
         /// For systemd: keep a gate at every machine's tap; the gates stay when this ends
         Run,
-        /// For systemd, before the storage server starts: if the server died, have what was open read from the pool
+        /// For systemd, before the storage server starts: if the server died, see that nothing is opened short
         Mend,
         /// For systemd, after the storage server has ended: note that all is on this server's disk
         Close,

@@ -7,7 +7,7 @@ Wants=aftersync-mend.service
 RequiresMountsFor=/var/lib/virtax/storage /var/lib/aftersync
 # `aftersync off` leaves this note, and `aftersync on` takes it away: virtax's worker would start this again.
 ConditionPathExists=!/var/lib/aftersync/off
-# It is started again however often it ends, as virtax's own units are.
+# It is started again however often it ends, as virtax's storage server and worker are.
 StartLimitIntervalSec=0
 
 [Service]

@@ -1,6 +1,6 @@
 //! After the server died without warning: what a disk's layer has here may be shorter than what the pool has, and virtax before
 //! 0.1.21 opens the one that is here, unless the pool has a later file of it. All that a machine was let say is in the pool, so
-//! the layers that were open are opened from there. A newer virtax compares the two itself, and nothing is moved.
+//! the layers that were open are opened from there. A newer virtax finds out itself which copy it may read, and nothing is moved.
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
@@ -56,8 +56,8 @@ pub enum Mended {
 /// Why nothing is set aside while [`Home::is_loose`].
 pub const LOOSE: &str = "replies left without a gate, and what is here may be all there is of what they stand for";
 
-/// Why nothing is set aside where virtax finds out itself which copy is short: it keeps the longer one, which may be the one here.
-pub const COMPARED: &str = "this virtax compares what is here with the pool itself";
+/// Why nothing is set aside where virtax finds that out itself: it reads what is here where the pool has less.
+pub const FINDS_OUT: &str = "this virtax finds out itself whether what is here may be read";
 
 /// Why nothing is set aside from under a storage server that runs: aftersync was away as the server came up.
 pub const AT_WORK: &str = "the storage server is at work already, with what is here";
@@ -69,12 +69,12 @@ pub enum Storage {
     AtWork,
     /// It is about to start, and opens what is here although the pool may have more of it.
     Trusts,
-    /// It is about to start, and looks first whether the pool goes on where what is here ends.
-    Compares,
+    /// It is about to start, and finds out itself whether what is here may be read.
+    FindsOut,
 }
 
 impl Storage {
-    /// The first release that compares.
+    /// The first release that finds it out.
     const SINCE: [u64; 3] = [0, 1, 21];
 
     /// One that is about to start, by the record that virtax's installer writes once a release is in place: its first line is
@@ -83,7 +83,7 @@ impl Storage {
         let version = record.lines().next().unwrap_or_default().trim();
         let numbers: Result<Vec<u64>, _> = version.trim_start_matches('v').split('.').map(str::parse).collect();
         match numbers {
-            Ok(numbers) if numbers.len() == 3 && numbers[..] >= Self::SINCE[..] => Self::Compares,
+            Ok(numbers) if numbers.len() == 3 && numbers[..] >= Self::SINCE[..] => Self::FindsOut,
             _ => Self::Trusts,
         }
     }
@@ -207,8 +207,8 @@ impl Home {
         self.sync()
     }
 
-    /// Before the storage server starts: sets aside what may be short, unless `storage` is at work or compares. Run twice, it does
-    /// the same as once.
+    /// Before the storage server starts: sets aside what may be short, unless `storage` is at work or finds that out itself.
+    /// Run twice, it does the same as once.
     pub fn mend(&self, layers: &Path, boot: &str, storage: Storage) -> anyhow::Result<Mended> {
         let Some(mut state) = self.state()? else {
             self.reopen()?;
@@ -264,8 +264,8 @@ impl Home {
                 state.layers.len(),
                 self.0.join("open.json").display()
             );
-            if storage == Storage::Compares {
-                return Ok(Mended::Nothing(COMPARED));
+            if storage == Storage::FindsOut {
+                return Ok(Mended::Nothing(FINDS_OUT));
             }
             match self.move_short_ones(layers, state)? {
                 none if none.is_empty() => {
@@ -566,9 +566,9 @@ mod tests {
     }
 
     #[test]
-    fn a_virtax_that_compares_the_two_itself_keeps_what_is_here() {
-        let server = Server::new("compares", &LAYERS);
-        assert_eq!(server.home.mend(&server.layers, "two", Storage::Compares).unwrap(), Mended::Nothing(COMPARED));
+    fn a_virtax_that_finds_it_out_itself_keeps_what_is_here() {
+        let server = Server::new("findsout", &LAYERS);
+        assert_eq!(server.home.mend(&server.layers, "two", Storage::FindsOut).unwrap(), Mended::Nothing(FINDS_OUT));
         assert_eq!(server.here(), ["lyr_frozen", "lyr_live", "lyr_other"]);
         assert!(!server.at.join("aftersync-aside").exists());
         assert_eq!(server.home.state().unwrap().unwrap().boot, "two");
@@ -576,14 +576,14 @@ mod tests {
         // A disk that is not mounted yet is no empty one for it either.
         std::fs::rename(&server.layers, server.at.join("elsewhere")).unwrap();
         server.home.tighten().unwrap();
-        server.home.mend(&server.layers, "three", Storage::Compares).expect_err("the layers are not there");
+        server.home.mend(&server.layers, "three", Storage::FindsOut).expect_err("the layers are not there");
     }
 
     #[test]
-    fn virtax_compares_the_two_since_0_1_21() {
+    fn virtax_finds_it_out_since_0_1_21() {
         let lines = "\nabc123  /usr/local/bin/virtax-worker\n";
         for version in ["0.1.21", "0.1.23", "v0.1.21", "0.2.0", "1.0.0", "0.1.100"] {
-            assert_eq!(Storage::of(&format!("{version}{lines}")), Storage::Compares, "{version}");
+            assert_eq!(Storage::of(&format!("{version}{lines}")), Storage::FindsOut, "{version}");
         }
         for version in ["0.1.20", "0.1.9", "0.0.99", "0.1.21-rc1", "0.1", "", "main"] {
             assert_eq!(Storage::of(&format!("{version}{lines}")), Storage::Trusts, "{version}");
