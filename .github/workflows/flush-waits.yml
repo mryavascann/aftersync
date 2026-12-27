@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: virtax's source and its tools
         run: |
-          git clone -q --depth 1 -b v0.1.18 https://github.com/boxd-sh/virtax ~/src && cd ~/src
+          git clone -q --depth 1 -b v0.1.23 https://github.com/boxd-sh/virtax ~/src && cd ~/src
           ./setup --release >/tmp/setup.log 2>&1 || { tail -40 /tmp/setup.log; exit 1; }
       - name: build
         run: |

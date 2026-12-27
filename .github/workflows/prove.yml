@@ -18,7 +18,7 @@ jobs:
           - { name: order-near, far: "", run: "order.py out/order-near.json gone@600x2 power@300x2" }
           - { name: order-far, far: 5, run: "order.py out/order-far.json gone@100x2 power@100x2" }
           - { name: cuts, far: "", run: "apps.py out/cuts.json cuts" }
-          - { name: change, far: 5, old: 0.1.17, run: "change.py out/change.json 0.1.18" }
+          - { name: change, far: 5, old: 0.1.22, run: "change.py out/change.json 0.1.23" }
           - { name: install, far: "", run: "install.py out/install.json" }
           - { name: keys-near, far: "", run: "keys.py out/keys-near.json 3" }
           - { name: keys-far, far: 5, run: "keys.py out/keys-far.json 3" }
@@ -38,8 +38,8 @@ jobs:
           sudo pip install -q --break-system-packages --root-user-action=ignore 'psycopg[binary]'
       - name: node
         run: |
-          sudo bash prove/far.sh make     # the pool has a disk of its own, which can be far away
-          export VIRTAX_VERSION=${{ matrix.old }}; POOL_FILE=/var/lib/virtax-pool/pool.img POOL=20GiB WAN=1 bash prove/node.sh
+          sudo POOL_DISK=${{ matrix.disk || '24G' }} bash prove/far.sh make     # the pool has a disk of its own, which can be far away
+          export VIRTAX_VERSION=${{ matrix.old }}; POOL_FILE=/var/lib/virtax-pool/pool.img POOL=${{ matrix.pool || '20GiB' }} WAN=1 bash prove/node.sh
       - if: contains(matrix.run, '/tmp/waits')
         run: |
           built=$(gh run list -w flush-waits.yml -s success -L 1 --json databaseId --jq '.[0].databaseId')
