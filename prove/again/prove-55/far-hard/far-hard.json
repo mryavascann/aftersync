@@ -1,0 +1,172 @@
+{
+ "about": {
+  "commit": "e80d70a",
+  "virtax": "0.1.23",
+  "server": {
+   "cores": 4,
+   "memory_gib": 16
+  },
+  "run": "52134167862",
+  "asked": [
+   "alonex3",
+   "stuckx2",
+   "offx1"
+  ],
+  "began": "2026-12-27 16:04:44",
+  "ended": true,
+  "a_synced_write_to_the_pool_ms": 10.11,
+  "good": true
+ },
+ "alone, with aftersync: told": [
+  706,
+  597,
+  679
+ ],
+ "alone, with aftersync: told and gone": [
+  0,
+  0,
+  0
+ ],
+ "alone, with aftersync: the table and its index are whole": [
+  "yes",
+  "yes",
+  "yes"
+ ],
+ "alone, with aftersync: KiB the pool did not have when it died": [
+  36,
+  36,
+  36
+ ],
+ "alone, with aftersync: how far back the loss goes, ms": [
+  0,
+  0,
+  0
+ ],
+ "alone, with aftersync: rows a second": [
+  182,
+  141,
+  150
+ ],
+ "alone, with aftersync: a client waits, ms": [
+  41.09,
+  41.83,
+  41.09
+ ],
+ "alone, with aftersync: until the database takes connections again, s": [
+  9.9,
+  9.6,
+  9.5
+ ],
+ "stuck, plain virtax: told": [
+  67297,
+  71648
+ ],
+ "stuck, plain virtax: told and gone": [
+  1156,
+  4532
+ ],
+ "stuck, plain virtax: the table and its index are whole": [
+  "yes",
+  "yes"
+ ],
+ "stuck, plain virtax: KiB the pool did not have when it died": [
+  371768,
+  310544
+ ],
+ "stuck, plain virtax: how far back the loss goes, ms": [
+  188,
+  839
+ ],
+ "stuck, plain virtax: rows a second": [
+  6471,
+  6653
+ ],
+ "stuck, plain virtax: a client waits, ms": [
+  1.01,
+  1.03
+ ],
+ "stuck, plain virtax: until the database takes connections again, s": [
+  11.3,
+  10.8
+ ],
+ "stuck, with aftersync: told": [
+  552,
+  517
+ ],
+ "stuck, with aftersync: told and gone": [
+  0,
+  0
+ ],
+ "stuck, with aftersync: the table and its index are whole": [
+  "yes",
+  "yes"
+ ],
+ "stuck, with aftersync: KiB the pool did not have when it died": [
+  161940,
+  161908
+ ],
+ "stuck, with aftersync: how far back the loss goes, ms": [
+  0,
+  0
+ ],
+ "stuck, with aftersync: rows a second": [
+  193,
+  160
+ ],
+ "stuck, with aftersync: a client waits, ms": [
+  41.07,
+  41.88
+ ],
+ "stuck, with aftersync: until the database takes connections again, s": [
+  10.0,
+  9.6
+ ],
+ "off, plain virtax: told": [
+  45283
+ ],
+ "off, plain virtax: told and gone": [
+  65
+ ],
+ "off, plain virtax: the table and its index are whole": [
+  "yes"
+ ],
+ "off, plain virtax: KiB the pool did not have when it died": [
+  2692
+ ],
+ "off, plain virtax: how far back the loss goes, ms": [
+  127
+ ],
+ "off, plain virtax: rows a second": [
+  6457
+ ],
+ "off, plain virtax: a client waits, ms": [
+  1.01
+ ],
+ "off, plain virtax: until the database takes connections again, s": [
+  9.6
+ ],
+ "off, with aftersync: told": [
+  27124
+ ],
+ "off, with aftersync: told and gone": [
+  792
+ ],
+ "off, with aftersync: the table and its index are whole": [
+  "yes"
+ ],
+ "off, with aftersync: KiB the pool did not have when it died": [
+  3500
+ ],
+ "off, with aftersync: how far back the loss goes, ms": [
+  112
+ ],
+ "off, with aftersync: rows a second": [
+  3933
+ ],
+ "off, with aftersync: a client waits, ms": [
+  1.02
+ ],
+ "off, with aftersync: until the database takes connections again, s": [
+  9.7
+ ]
+}

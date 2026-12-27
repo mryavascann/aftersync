@@ -1,0 +1,83 @@
+{
+ "about": {
+  "commit": "e80d70a",
+  "virtax": "0.1.23",
+  "server": {
+   "cores": 4,
+   "memory_gib": 16
+  },
+  "run": "52134167862",
+  "asked": [
+   "storex2"
+  ],
+  "began": "2026-12-27 16:02:35",
+  "ended": true,
+  "a_synced_write_to_the_pool_ms": 10.02,
+  "good": true
+ },
+ "virtax, when all of its store is gone": "2026-12-27T16:03:49.947034Z ERROR virtax_storage::engine::engine: a live layer the volume's record has open on this worker is not in this store, which is new to this server: what the pool has of it may lack its newest writes, so it is not served here volume=dsk_ab005be172cc00de56c4 layer=dsk_ab005be172cc00de56c4.18f527d4071a336b store=\"eedc065304bc85a60f244cdc6033b6c3\"",
+ "store, plain virtax: told": [
+  32464,
+  35893
+ ],
+ "store, plain virtax: told and gone": [
+  59,
+  2175
+ ],
+ "store, plain virtax: the table and its index are whole": [
+  "yes",
+  "yes"
+ ],
+ "store, plain virtax: KiB the pool did not have when it died": [
+  1524,
+  42308
+ ],
+ "store, plain virtax: how far back the loss goes, ms": [
+  6,
+  218
+ ],
+ "store, plain virtax: rows a second": [
+  11047,
+  10877
+ ],
+ "store, plain virtax: a client waits, ms": [
+  0.64,
+  0.66
+ ],
+ "store, plain virtax: until the database takes connections again, s": [
+  7.9,
+  8.0
+ ],
+ "store, with aftersync: told": [
+  1151,
+  637
+ ],
+ "store, with aftersync: told and gone": [
+  0,
+  0
+ ],
+ "store, with aftersync: the table and its index are whole": [
+  "yes",
+  "yes"
+ ],
+ "store, with aftersync: KiB the pool did not have when it died": [
+  48,
+  48
+ ],
+ "store, with aftersync: how far back the loss goes, ms": [
+  0,
+  0
+ ],
+ "store, with aftersync: rows a second": [
+  396,
+  197
+ ],
+ "store, with aftersync: a client waits, ms": [
+  20.2,
+  40.49
+ ],
+ "store, with aftersync: until the database takes connections again, s": [
+  7.9,
+  7.8
+ ]
+}

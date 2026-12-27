@@ -1,0 +1,128 @@
+{
+ "about": {
+  "commit": "e80d70a",
+  "virtax": "0.1.23",
+  "server": {
+   "cores": 4,
+   "memory_gib": 16
+  },
+  "run": "52134167862",
+  "asked": [
+   "0.1.23"
+  ],
+  "began": "2026-12-27 16:04:35",
+  "ended": true,
+  "a_synced_write_to_the_pool_ms": 10.04,
+  "good": true
+ },
+ "at first": {
+  "release": "0.1.22",
+  "installed": "aftersync is on: every reply waits until what its machine wrote before it is in the pool",
+  "fits": "this virtax fits. machines: 1, disks: 1, layers being written: 1"
+ },
+ "virtax changed under it": {
+  "release": "0.1.23",
+  "fits": "this virtax fits. machines: 1, disks: 1, layers being written: 1",
+  "told": 3598,
+  "gone": 0,
+  "ours": [
+   "active",
+   "active"
+  ]
+ },
+ "a database on two disks, plain virtax": {
+  "told": [
+   28148,
+   30046,
+   34262
+  ],
+  "gone": [
+   27,
+   1536,
+   462
+  ],
+  "sound": [
+   "yes",
+   "yes",
+   "yes"
+  ],
+  "behind_kib": [
+   1572,
+   21028,
+   2672
+  ]
+ },
+ "a database on two disks, with aftersync": {
+  "told": [
+   1382,
+   644,
+   665
+  ],
+  "gone": [
+   0,
+   0,
+   0
+  ],
+  "sound": [
+   "yes",
+   "yes",
+   "yes"
+  ],
+  "behind_kib": [
+   36,
+   48,
+   48
+  ]
+ },
+ "the pool silent for 8 s, then the server gone, plain virtax": {
+  "told": [
+   79617
+  ],
+  "gone": [
+   50755
+  ],
+  "sound": [
+   "yes"
+  ],
+  "behind_kib": [
+   204376
+  ]
+ },
+ "the pool silent for 8 s, then the server gone, with aftersync": {
+  "told": [
+   1311
+  ],
+  "gone": [
+   0
+  ],
+  "sound": [
+   "yes"
+  ],
+  "behind_kib": [
+   120
+  ]
+ },
+ "the pool silent for a while": {
+  "said": [
+   "virtax-xef06771: its replies have waited 11s, for 184 KiB that the storage server has not brought to the pool; `aftersync off` releases them",
+   "virtax-xef06771: its replies leave again"
+  ],
+  "told": 1712,
+  "gone": 0
+ },
+ "switched off while the pool is silent": {
+  "first_reply_after_ms": 12,
+  "took_ms": 34,
+  "off": "off: replies leave at once. `aftersync on` puts the gates back",
+  "on": [
+   "TAP              WAITING    OLDEST    WAITED      MEAN   LONGEST  DROPPED  WAITS FOR",
+   "virtax-xef06771        5      5.6s         0     0.0ns     0.0ns        0  dsk_babbc8b23203d2625d1d%2e18f528145c14fc89 (132 KiB on its way), dsk_daf3919627e06c35ea71%2e18f528145c11f1c5 (180700 KiB on its way)",
+   "not all that was written before the gates stood is in the pool yet: until it is, replies that are out already are as safe as without aftersync"
+  ]
+ },
+ "with a disk nobody writes to, with aftersync": {
+  "told": 1282,
+  "gone": 0,
+  "a_client_is_answered_after_s": 0.1
+ }
+}

@@ -17,7 +17,7 @@ aftersync does three things about that:
 3. **Where virtax is older than 0.1.21, it sets a short local copy aside.** After a power cut the server's own copy of a layer can end earlier than the pool's, and [such a virtax can open it all the same](#two-holes-we-found-on-the-way). aftersync moves that copy away before virtax starts, and virtax reads the layer from the pool. Since 0.1.21 virtax finds out itself which copy it may read, and aftersync leaves them alone.
 
 <!-- price -->
-The price is latency, and it depends on the pool. With one 10 ms away, a client of the Postgres below waits 42 ms for a row instead of 1. An upload to Nextcloud, with 41 flushes, takes 289 ms instead of 264, and 1,649 if every flush waits ([more of this](#what-it-costs)).
+The price is latency, and it depends on the pool. With one 10 ms away, a client of the Postgres below waits 42 ms for a row instead of 1. An upload to Nextcloud, with 41 flushes, takes 289 ms instead of 264, and from 848 to 1,649 if every flush waits ([more of this](#what-it-costs), [and how it varied](#the-same-runs-three-times)).
 <!-- /price -->
 
 ## Check it
@@ -107,6 +107,10 @@ Here a program writes numbered 64 KiB records and flushes each before the next, 
 | Disk lost 100 ms after a copy | 10 ms away | 174, 108, 201, 149 | 0, 0, 0, 0 |
 <!-- /order -->
 
+<!-- often -->
+Whether it happens is a matter of timing. In [three runs of all this](#the-same-runs-three-times) it happened in 16 of 24 deaths on plain virtax, and in 0 of 24 with aftersync.
+<!-- /often -->
+
 **A local copy that is shorter than the pool's, before virtax 0.1.21.** After a power cut, virtax opened the copy of a layer on the server's own disk. Unless the pool had the whole layer, it looked first whether the pool had a later 64 MiB file of it, but not how far the pool's last file went. While it ran, it synced that copy only before a checkpoint, as a rule once in 64 MiB of writes, and no more once a disk copy or a capture had frozen the layer. So the copy could end earlier than the pool's, and a server could lose rows that were already safe in the pool.
 
 virtax 0.1.21 closed this: it [looks whether the pool goes on where its own copy ends](https://github.com/boxd-sh/virtax/blob/v0.1.23/worker/storage/src/engine/engine.rs#L2422), and if so reads the layer from the pool. Of a layer that the pool has whole, it reads its own copy only as far as it knows that to be synced. On an older virtax, `aftersync mend` sets such a copy aside before the storage server starts, and keeps it for a day.
@@ -144,10 +148,24 @@ power cut                             with aftersync            1,054        0  
 <!-- /proof -->
 
 <!-- server -->
-Every result on this page comes from `prove/` and `film/`, run on GitHub's hosted runners (4 cores, 16 GiB of memory, nested virtualisation) with virtax 0.1.23, but for the one table that names another. The raw results are in `prove/numbers/`, the logs [here](https://github.com/mryavascann/aftersync/actions/runs/52129676396).
+Every result on this page comes from `prove/` and `film/`, run on GitHub's hosted runners (4 cores, 16 GiB of memory, nested virtualisation) with virtax 0.1.23, but for the one table that names another. The raw results are in `prove/numbers/`, the logs [here](https://github.com/mryavascann/aftersync/actions/runs/52129676396) [and here](https://github.com/mryavascann/aftersync/actions/runs/52136157587).
 <!-- /server -->
 
 They were measured with aftersync as it was at [0b1a13d](https://github.com/mryavascann/aftersync/tree/0b1a13d). What it does has not changed since, only what it says.
+
+### The same runs, three times
+
+In the form that they have now, all the experiments ran three times with virtax 0.1.23, and with an aftersync that did the same. It lost no row in any of them. What plain virtax loses, and what a flush that waits costs, is a matter of timing and of the runner:
+
+| Run | Rows lost with aftersync | Later writes without an earlier one: plain virtax | With aftersync | An upload to Nextcloud, pool 10 ms away, ms: plain virtax | With aftersync | Every flush waits |
+|---|---|---|---|---|---|---|
+<!-- again -->
+| [1](https://github.com/mryavascann/aftersync/actions/runs/52127617746) | 0 of 267,469 | 6 of 8 | 0 of 8 | 196 | 221 | 848 |
+| [2, on this page](https://github.com/mryavascann/aftersync/actions/runs/52129676396) | 0 of 280,701 | 8 of 8 | 0 of 8 | 264 | 289 | 1,649 |
+| [3](https://github.com/mryavascann/aftersync/actions/runs/52134167862) | 0 of 150,981 | 2 of 8 | 0 of 8 | 218 | 245 | 1,362 |
+<!-- /again -->
+
+The raw results of the other two, and why the third is marked as failed, are in [`prove/again/`](prove/again).
 
 ## Put it on a node
 

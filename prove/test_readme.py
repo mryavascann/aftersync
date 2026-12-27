@@ -42,5 +42,17 @@ class Readme(unittest.TestCase):
         self.assertEqual(sum(math.prod(map(int, x.split("×"))) for x in last), 59)      # three of the 56 rounds were two power cuts each
         self.assertIn("the server died 59 times with aftersync", text)
 
+    def test_all_three_times_are_in_it(self):
+        self.make(); text = self.read(); rows = re.search(r"<!-- again -->\n(.*?)<!-- /again -->", text, re.S)[1].splitlines(); self.assertEqual(len(rows), 3)
+        broken = [tuple(map(int, re.fullmatch(r" (\d+) of (\d+) ", row.split("|")[3]).groups())) for row in rows]
+        self.assertIn(f"in {sum(b for b, _ in broken)} of {sum(n for _, n in broken)} deaths on plain virtax", text); self.assertEqual(sum(n for _, n in broken), 24)
+
+    def test_a_row_lost_in_another_of_the_three_is_refused(self):
+        path = f"{self.at}/prove/again/prove-53/near/near.json"
+        with open(path) as f: found = json.load(f)
+        found["gone, with aftersync: told and gone"][0] = 1
+        with open(path, "w") as f: json.dump(found, f)
+        self.refused("rows are gone with aftersync")
+
 
 if __name__ == "__main__": unittest.main()

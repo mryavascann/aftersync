@@ -1,0 +1,58 @@
+{
+ "about": {
+  "commit": "98992fc",
+  "virtax": "0.1.23",
+  "server": {
+   "cores": 4,
+   "memory_gib": 16
+  },
+  "run": "52127617746",
+  "asked": [
+   "wholex3"
+  ],
+  "began": "2026-12-27 15:10:42",
+  "ended": true,
+  "a_synced_write_to_the_pool_ms": 0.16,
+  "good": true
+ },
+ "whole, with aftersync: told": [
+  16303,
+  22333,
+  21876
+ ],
+ "whole, with aftersync: told and gone": [
+  0,
+  0,
+  0
+ ],
+ "whole, with aftersync: the table and its index are whole": [
+  "yes",
+  "yes",
+  "yes"
+ ],
+ "whole, with aftersync: KiB the pool did not have when it died": [
+  24,
+  36,
+  24
+ ],
+ "whole, with aftersync: how far back the loss goes, ms": [
+  0,
+  0,
+  0
+ ],
+ "whole, with aftersync: rows a second": [
+  615,
+  723,
+  796
+ ],
+ "whole, with aftersync: a client waits, ms": [
+  3.16,
+  2.98,
+  2.9
+ ],
+ "whole, with aftersync: until the database takes connections again, s": [
+  9.7,
+  9.7,
+  9.7
+ ]
+}

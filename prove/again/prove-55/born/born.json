@@ -1,0 +1,19 @@
+{
+ "about": {
+  "commit": "e80d70a",
+  "virtax": "0.1.23",
+  "server": {
+   "cores": 4,
+   "memory_gib": 15
+  },
+  "run": "52134167862",
+  "asked": [
+   "6"
+  ],
+  "began": "2026-12-27 16:03:25",
+  "ended": true,
+  "good": true
+ },
+ "copies of a running machine: frames that had left before its gate": [],
+ "one machine asleep and awake: frames that had left before its gate": []
+}

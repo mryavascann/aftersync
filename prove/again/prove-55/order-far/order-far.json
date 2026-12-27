@@ -1,0 +1,167 @@
+{
+ "about": {
+  "commit": "e80d70a",
+  "virtax": "0.1.23",
+  "server": {
+   "cores": 4,
+   "memory_gib": 16
+  },
+  "run": "52134167862",
+  "asked": [
+   "gone@100x4"
+  ],
+  "began": "2026-12-27 16:03:46",
+  "ended": true,
+  "a_synced_write_to_the_pool_ms": 10.08,
+  "the_pool_takes_mb_a_second": 40,
+  "good": true
+ },
+ "gone, plain virtax, 100 ms after the new layer began": [
+  {
+   "counts": true,
+   "later_without_earlier": 0,
+   "first_missing": 963,
+   "last_there": 962,
+   "there": 963,
+   "stretches": [
+    [
+     0,
+     962
+    ]
+   ],
+   "confirmed": 5159,
+   "new_layer_from": 4728,
+   "new_layer_records": 332,
+   "behind_kib": 304100,
+   "layer_changed_after_ms": 26
+  },
+  {
+   "counts": true,
+   "later_without_earlier": 0,
+   "first_missing": 1926,
+   "last_there": 1925,
+   "there": 1926,
+   "stretches": [
+    [
+     0,
+     1925
+    ]
+   ],
+   "confirmed": 5015,
+   "new_layer_from": 4614,
+   "new_layer_records": 325,
+   "behind_kib": 271800,
+   "layer_changed_after_ms": 27
+  },
+  {
+   "counts": true,
+   "later_without_earlier": 0,
+   "first_missing": 963,
+   "last_there": 962,
+   "there": 963,
+   "stretches": [
+    [
+     0,
+     962
+    ]
+   ],
+   "confirmed": 5217,
+   "new_layer_from": 4837,
+   "new_layer_records": 315,
+   "behind_kib": 303880,
+   "layer_changed_after_ms": 25
+  },
+  {
+   "counts": true,
+   "later_without_earlier": 0,
+   "first_missing": 963,
+   "last_there": 962,
+   "there": 963,
+   "stretches": [
+    [
+     0,
+     962
+    ]
+   ],
+   "confirmed": 5100,
+   "new_layer_from": 4714,
+   "new_layer_records": 309,
+   "behind_kib": 295260,
+   "layer_changed_after_ms": 25
+  }
+ ],
+ "gone, with aftersync, 100 ms after the new layer began": [
+  {
+   "counts": true,
+   "later_without_earlier": 0,
+   "first_missing": 963,
+   "last_there": 962,
+   "there": 963,
+   "stretches": [
+    [
+     0,
+     962
+    ]
+   ],
+   "confirmed": 5062,
+   "new_layer_from": 4652,
+   "new_layer_records": 300,
+   "behind_kib": 298932,
+   "layer_changed_after_ms": 34
+  },
+  {
+   "counts": true,
+   "later_without_earlier": 0,
+   "first_missing": 963,
+   "last_there": 962,
+   "there": 963,
+   "stretches": [
+    [
+     0,
+     962
+    ]
+   ],
+   "confirmed": 5031,
+   "new_layer_from": 4631,
+   "new_layer_records": 316,
+   "behind_kib": 306412,
+   "layer_changed_after_ms": 40
+  },
+  {
+   "counts": true,
+   "later_without_earlier": 0,
+   "first_missing": 963,
+   "last_there": 962,
+   "there": 963,
+   "stretches": [
+    [
+     0,
+     962
+    ]
+   ],
+   "confirmed": 4703,
+   "new_layer_from": 4408,
+   "new_layer_records": 229,
+   "behind_kib": 270916,
+   "layer_changed_after_ms": 30
+  },
+  {
+   "counts": true,
+   "later_without_earlier": 0,
+   "first_missing": 963,
+   "last_there": 962,
+   "there": 963,
+   "stretches": [
+    [
+     0,
+     962
+    ]
+   ],
+   "confirmed": 5037,
+   "new_layer_from": 4650,
+   "new_layer_records": 284,
+   "behind_kib": 285944,
+   "layer_changed_after_ms": 38
+  }
+ ]
+}

@@ -1,0 +1,226 @@
+{
+ "about": {
+  "commit": "98992fc",
+  "virtax": "0.1.23",
+  "server": {
+   "cores": 4,
+   "memory_gib": 16
+  },
+  "run": "52127617746",
+  "asked": [],
+  "began": "2026-12-27 15:10:49",
+  "ended": true,
+  "good": true
+ },
+ "nothing done, plain virtax": {
+  "told": 27521,
+  "gone": 0,
+  "nobody_answered_ms": 301,
+  "wait_ms": 1.16,
+  "neighbour": {
+   "told": 26870,
+   "gone": 0,
+   "nobody_answered_ms": 299,
+   "wait_ms": 1.17
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "a copy taken, plain virtax, 1": {
+  "told": 16492,
+  "gone": 0,
+  "nobody_answered_ms": 5,
+  "wait_ms": 1.31,
+  "neighbour": {
+   "told": 16638,
+   "gone": 0,
+   "nobody_answered_ms": 3,
+   "wait_ms": 1.28
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "a copy taken, plain virtax, 2": {
+  "told": 15030,
+  "gone": 0,
+  "nobody_answered_ms": 4,
+  "wait_ms": 1.27,
+  "neighbour": {
+   "told": 14795,
+   "gone": 0,
+   "nobody_answered_ms": 3,
+   "wait_ms": 1.29
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "installed": {
+  "told": 23121,
+  "gone": 0,
+  "nobody_answered_ms": 202,
+  "wait_ms": 1.56,
+  "neighbour": {
+   "told": 23156,
+   "gone": 0,
+   "nobody_answered_ms": 209,
+   "wait_ms": 1.55
+  },
+  "took_s": 1.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "our program killed": {
+  "told": 26621,
+  "gone": 0,
+  "nobody_answered_ms": 28,
+  "wait_ms": 1.73,
+  "neighbour": {
+   "told": 26698,
+   "gone": 0,
+   "nobody_answered_ms": 50,
+   "wait_ms": 1.73
+  },
+  "took_s": 2.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "the storage server started again": {
+  "told": 28520,
+  "gone": 0,
+  "nobody_answered_ms": 1058,
+  "wait_ms": 1.81,
+  "neighbour": {
+   "told": 27462,
+   "gone": 0,
+   "nobody_answered_ms": 1058,
+   "wait_ms": 1.9
+  },
+  "took_s": 0.9,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "the storage server killed": {
+  "told": 15915,
+  "gone": 0,
+  "nobody_answered_ms": 3272,
+  "wait_ms": 2.02,
+  "neighbour": {
+   "told": 16948,
+   "gone": 0,
+   "nobody_answered_ms": 3183,
+   "wait_ms": 1.88
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "the unit that mends asked to stop": {
+  "told": 17233,
+  "gone": 0,
+  "nobody_answered_ms": 242,
+  "wait_ms": 1.74,
+  "neighbour": {
+   "told": 17430,
+   "gone": 0,
+   "nobody_answered_ms": 385,
+   "wait_ms": 1.75
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "set aside by all this": [],
+ "nothing done": {
+  "told": 18693,
+  "gone": 0,
+  "nobody_answered_ms": 33,
+  "wait_ms": 1.83,
+  "neighbour": {
+   "told": 18458,
+   "gone": 0,
+   "nobody_answered_ms": 30,
+   "wait_ms": 1.84
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "a copy taken, 1": {
+  "told": 9884,
+  "gone": 0,
+  "nobody_answered_ms": 58,
+  "wait_ms": 1.86,
+  "neighbour": {
+   "told": 10162,
+   "gone": 0,
+   "nobody_answered_ms": 69,
+   "wait_ms": 1.81
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "a copy taken, 2": {
+  "told": 8993,
+  "gone": 0,
+  "nobody_answered_ms": 16,
+  "wait_ms": 2.36,
+  "neighbour": {
+   "told": 10292,
+   "gone": 0,
+   "nobody_answered_ms": 8,
+   "wait_ms": 2.05
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "a copy taken, 3": {
+  "told": 8404,
+  "gone": 0,
+  "nobody_answered_ms": 90,
+  "wait_ms": 2.37,
+  "neighbour": {
+   "told": 9554,
+   "gone": 0,
+   "nobody_answered_ms": 93,
+   "wait_ms": 2.05
+  },
+  "took_s": 0.0,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "shut down in order": {
+  "told": 8572,
+  "gone": 0,
+  "set_aside": []
+ },
+ "the storage server's directory lost: what is said": "Error: /var/lib/virtax/storage/layers is not there, and 2 layers were open in it when the server died. Is its disk mounted? If they were given up on purpose, remove /var/lib/aftersync/open.json\ninactive\nfailed",
+ "the storage server's directory lost": {
+  "told": 8112,
+  "gone": 0,
+  "neighbour": {
+   "told": 8224,
+   "gone": 0
+  }
+ },
+ "taken away": {
+  "told": 22762,
+  "gone": 0,
+  "nobody_answered_ms": 8,
+  "wait_ms": 1.6,
+  "neighbour": {
+   "told": 22151,
+   "gone": 0,
+   "nobody_answered_ms": 8,
+   "wait_ms": 1.68
+  },
+  "took_s": 0.8,
+  "connections_that_broke": 0,
+  "same_machines": true
+ },
+ "left of it": []
+}

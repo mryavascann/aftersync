@@ -7,9 +7,16 @@ readme.py NUMBERS: a directory with the results of every job, as the workflow le
 import glob, json, os, re, subprocess, sys
 
 PLAIN, WITH, WAITS, README = "plain virtax", "with aftersync", "every flush waits", "README.md"
-found = {}
-for path in sorted(glob.glob(f"{sys.argv[1]}/**/*.json", recursive=True)):
-    with open(path) as f: found[path] = json.load(f)
+
+
+def load(directory):
+    results = {}
+    for path in sorted(glob.glob(f"{directory}/**/*.json", recursive=True)):
+        with open(path) as f: results[path] = json.load(f)
+    return results
+
+
+found = load(sys.argv[1])
 if bad := [p for p, r in found.items() if not (r["about"]["ended"] and r["about"].get("good"))]: sys.exit(f"these did not end well: {bad}")
 PRODUCT = ("src", "build.rs", "Cargo.toml", "Cargo.lock", "install", "install.sh")
 
@@ -105,7 +112,7 @@ def price():
     if not waits or not upload: return ""
     ms = {side: sum(v["median"] for v in vs) / len(vs) for side, vs in upload.items()}
     return (f"The price is latency, and it depends on the pool. With one 10 ms away, a client of the Postgres below waits {middle(waits[WITH]):.0f} ms for a row instead of {middle(waits[PLAIN]):.0f}. "
-            f"An upload to Nextcloud, with {middle([v['flushes_each'] for vs in upload.values() for v in vs]):.0f} flushes, takes {ms[WITH]:,.0f} ms instead of {ms[PLAIN]:,.0f}, and {ms[WAITS]:,.0f} if every flush waits ([more of this](#what-it-costs)).")
+            f"An upload to Nextcloud, with {middle([v['flushes_each'] for vs in upload.values() for v in vs]):.0f} flushes, takes {ms[WITH]:,.0f} ms instead of {ms[PLAIN]:,.0f}, and from {min(t['upload'][2] for t in times()):,.0f} to {max(t['upload'][2] for t in times()):,.0f} if every flush waits ([more of this](#what-it-costs), [and how it varied](#the-same-runs-three-times)).")
 
 
 def rates():
@@ -140,6 +147,28 @@ def order():
         if job(path).startswith("order") and f"at most {r['about'].get('the_pool_takes_mb_a_second')} MB a second" not in text: sys.exit(f"the README says something else of how much the pool took in `{job(path)}`")
     shown = lambda xs: ", ".join(f"{x:,}" for x in xs)
     return table([(f"{how[kind]} {ms} ms after a copy", AWAY[FAR if far else NEAR], shown(c.get(PLAIN, [])), shown(c.get(WITH, []))) for (far, kind, ms), c in sorted(cell.items())])
+
+
+def times():
+    """What each of the three times found that all of it ran: this one, and the two in prove/again."""
+    global found
+    here, out = found, []
+    for results in [here, *map(load, sorted(glob.glob("prove/again/prove-*")))]:
+        found = results; made_in = [r["about"].get("run") or "0" for p, r in found.items() if p not in short and PLAIN not in r]
+        broken = {side: [r["later_without_earlier"] > 0 for _, (_, s, _), rounds in each(rf"(\w+), ({PLAIN}|{WITH}), (\d+) ms after the new layer began") if s == side for r in rounds if r["counts"]] for side in (PLAIN, WITH)}
+        out.append(dict(run=max(made_in, key=made_in.count), told=sum(sum(c["told"]) for k, c in deaths().items() if k[2] == WITH), broken=broken,
+                        upload=[sum(v) / len(v) for v in ([v["median"] for pool, _, v in each(rf"nextcloud, {side}, ms, \d") if pool == FAR] for side in (PLAIN, WITH, WAITS))]))
+    found = here; return sorted(out, key=lambda t: int(t["run"]))
+
+
+def again():
+    return table([(f"[{number}{', on this page' if made in {r['about'].get('run') for r in found.values()} else ''}](https://github.com/mryavascann/aftersync/actions/runs/{made})", f"0 of {t['told']:,}", *[f"{sum(t['broken'][side])} of {len(t['broken'][side])}" for side in (PLAIN, WITH)], *[f"{ms:,.0f}" for ms in t["upload"]])
+                  for number, t in enumerate(times(), 1) for made in (t["run"],)])
+
+
+def often():
+    plain, ours = ([x for t in times() for x in t["broken"][side]] for side in (PLAIN, WITH))
+    return f"Whether it happens is a matter of timing. In [three runs of all this](#the-same-runs-three-times) it happened in {sum(plain)} of {len(plain)} deaths on plain virtax, and in {sum(ours)} of {len(ours)} with aftersync."
 
 
 def gap():
@@ -191,7 +220,7 @@ def server():
 
 if missing() and "partly" not in sys.argv: sys.exit(f"there is no result of {missing()}")
 with open(README, encoding="utf-8") as f: text = f.read()
-for name, make in dict(picture=picture, price=price, cuts=cuts, total=total, more=more, rates=rates, order=order, parts=parts, proof=proof, cost=cost, stream=stream, server=server).items():
+for name, make in dict(picture=picture, price=price, cuts=cuts, total=total, more=more, rates=rates, order=order, often=often, parts=parts, proof=proof, cost=cost, stream=stream, server=server, again=again).items():
     body = make(); print(f"== {name}\n{body}\n")
     if not body and "partly" not in sys.argv: sys.exit(f"nothing was found for `{name}`")
     text, n = re.subn(rf"<!-- {name} -->\n(?:.*?<!-- /{name} -->\n)?", lambda m: f"<!-- {name} -->\n{body}\n<!-- /{name} -->\n", text, flags=re.S)

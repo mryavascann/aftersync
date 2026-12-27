@@ -1,0 +1,446 @@
+{
+ "about": {
+  "commit": "98992fc",
+  "virtax": "0.1.23",
+  "server": {
+   "cores": 4,
+   "memory_gib": 16
+  },
+  "run": "52127617746",
+  "asked": [
+   "gonex5",
+   "powerx4",
+   "copyx4",
+   "quietx3",
+   "alonex3"
+  ],
+  "began": "2026-12-27 15:10:43",
+  "ended": true,
+  "a_synced_write_to_the_pool_ms": 0.2,
+  "good": true
+ },
+ "gone, plain virtax: told": [
+  13502,
+  14878,
+  16394,
+  18043,
+  20123
+ ],
+ "gone, plain virtax: told and gone": [
+  9,
+  13,
+  6,
+  4,
+  0
+ ],
+ "gone, plain virtax: the table and its index are whole": [
+  "yes",
+  "yes",
+  "yes",
+  "yes",
+  "yes"
+ ],
+ "gone, plain virtax: KiB the pool did not have when it died": [
+  164,
+  68,
+  140,
+  12,
+  56
+ ],
+ "gone, plain virtax: how far back the loss goes, ms": [
+  2,
+  3,
+  1,
+  0,
+  0
+ ],
+ "gone, plain virtax: rows a second": [
+  4680,
+  4603,
+  4534,
+  4552,
+  4617
+ ],
+ "gone, plain virtax: a client waits, ms": [
+  1.57,
+  1.6,
+  1.6,
+  1.61,
+  1.59
+ ],
+ "gone, plain virtax: until the database takes connections again, s": [
+  9.7,
+  9.8,
+  9.7,
+  9.8,
+  9.8
+ ],
+ "gone, with aftersync: told": [
+  6812,
+  7724,
+  9193,
+  10127,
+  10795
+ ],
+ "gone, with aftersync: told and gone": [
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "gone, with aftersync: the table and its index are whole": [
+  "yes",
+  "yes",
+  "yes",
+  "yes",
+  "yes"
+ ],
+ "gone, with aftersync: KiB the pool did not have when it died": [
+  56,
+  56,
+  60,
+  48,
+  48
+ ],
+ "gone, with aftersync: how far back the loss goes, ms": [
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "gone, with aftersync: rows a second": [
+  2381,
+  2396,
+  2540,
+  2556,
+  2481
+ ],
+ "gone, with aftersync: a client waits, ms": [
+  3.09,
+  3.06,
+  2.87,
+  2.88,
+  2.95
+ ],
+ "gone, with aftersync: until the database takes connections again, s": [
+  9.7,
+  9.8,
+  9.7,
+  9.7,
+  9.7
+ ],
+ "power, plain virtax: told": [
+  13003,
+  14586,
+  16341,
+  18247
+ ],
+ "power, plain virtax: told and gone": [
+  0,
+  8,
+  4,
+  6
+ ],
+ "power, plain virtax: the table and its index are whole": [
+  "yes",
+  "yes",
+  "yes",
+  "yes"
+ ],
+ "power, plain virtax: KiB the pool did not have when it died": [
+  24,
+  72,
+  24,
+  36
+ ],
+ "power, plain virtax: how far back the loss goes, ms": [
+  0,
+  4,
+  1,
+  14
+ ],
+ "power, plain virtax: rows a second": [
+  4539,
+  4512,
+  4547,
+  4592
+ ],
+ "power, plain virtax: a client waits, ms": [
+  1.61,
+  1.61,
+  1.6,
+  1.6
+ ],
+ "power, plain virtax: until the database takes connections again, s": [
+  9.7,
+  9.7,
+  9.7,
+  9.7
+ ],
+ "power, with aftersync: told": [
+  7202,
+  8035,
+  8884,
+  10136
+ ],
+ "power, with aftersync: told and gone": [
+  0,
+  0,
+  0,
+  0
+ ],
+ "power, with aftersync: the table and its index are whole": [
+  "yes",
+  "yes",
+  "yes",
+  "yes"
+ ],
+ "power, with aftersync: KiB the pool did not have when it died": [
+  48,
+  48,
+  24,
+  36
+ ],
+ "power, with aftersync: how far back the loss goes, ms": [
+  0,
+  0,
+  0,
+  0
+ ],
+ "power, with aftersync: rows a second": [
+  2531,
+  2494,
+  2471,
+  2550
+ ],
+ "power, with aftersync: a client waits, ms": [
+  2.9,
+  2.95,
+  2.97,
+  2.85
+ ],
+ "power, with aftersync: until the database takes connections again, s": [
+  9.8,
+  9.8,
+  9.7,
+  9.7
+ ],
+ "copy, plain virtax: told": [
+  13058,
+  14490,
+  16190,
+  17754
+ ],
+ "copy, plain virtax: told and gone": [
+  0,
+  0,
+  0,
+  0
+ ],
+ "copy, plain virtax: the table and its index are whole": [
+  "yes",
+  "yes",
+  "yes",
+  "yes"
+ ],
+ "copy, plain virtax: KiB the pool did not have when it died": [
+  0,
+  0,
+  0,
+  0
+ ],
+ "copy, plain virtax: how far back the loss goes, ms": [
+  0,
+  0,
+  0,
+  0
+ ],
+ "copy, plain virtax: rows a second": [
+  4580,
+  4527,
+  4532,
+  4490
+ ],
+ "copy, plain virtax: a client waits, ms": [
+  1.6,
+  1.6,
+  1.61,
+  1.61
+ ],
+ "copy, plain virtax: until the database takes connections again, s": [
+  10.3,
+  10.3,
+  9.9,
+  10.3
+ ],
+ "copy, with aftersync: told": [
+  7210,
+  8228,
+  8740,
+  9120
+ ],
+ "copy, with aftersync: told and gone": [
+  0,
+  0,
+  0,
+  0
+ ],
+ "copy, with aftersync: the table and its index are whole": [
+  "yes",
+  "yes",
+  "yes",
+  "yes"
+ ],
+ "copy, with aftersync: KiB the pool did not have when it died": [
+  36,
+  0,
+  12,
+  0
+ ],
+ "copy, with aftersync: how far back the loss goes, ms": [
+  0,
+  0,
+  0,
+  0
+ ],
+ "copy, with aftersync: rows a second": [
+  2522,
+  2554,
+  2417,
+  2315
+ ],
+ "copy, with aftersync: a client waits, ms": [
+  2.89,
+  2.86,
+  2.98,
+  3.14
+ ],
+ "copy, with aftersync: until the database takes connections again, s": [
+  10.2,
+  10.0,
+  10.4,
+  10.3
+ ],
+ "quiet, plain virtax: told": [
+  12617,
+  14439,
+  15957
+ ],
+ "quiet, plain virtax: told and gone": [
+  0,
+  0,
+  0
+ ],
+ "quiet, plain virtax: the table and its index are whole": [
+  "yes",
+  "yes",
+  "yes"
+ ],
+ "quiet, plain virtax: KiB the pool did not have when it died": [
+  0,
+  0,
+  0
+ ],
+ "quiet, plain virtax: how far back the loss goes, ms": [
+  0,
+  0,
+  0
+ ],
+ "quiet, plain virtax: rows a second": [
+  4442,
+  4498,
+  4468
+ ],
+ "quiet, plain virtax: a client waits, ms": [
+  1.63,
+  1.63,
+  1.64
+ ],
+ "quiet, plain virtax: until the database takes connections again, s": [
+  9.8,
+  9.8,
+  9.9
+ ],
+ "quiet, with aftersync: told": [
+  7149,
+  7368,
+  8839
+ ],
+ "quiet, with aftersync: told and gone": [
+  0,
+  0,
+  0
+ ],
+ "quiet, with aftersync: the table and its index are whole": [
+  "yes",
+  "yes",
+  "yes"
+ ],
+ "quiet, with aftersync: KiB the pool did not have when it died": [
+  0,
+  0,
+  0
+ ],
+ "quiet, with aftersync: how far back the loss goes, ms": [
+  0,
+  0,
+  0
+ ],
+ "quiet, with aftersync: rows a second": [
+  2540,
+  2316,
+  2472
+ ],
+ "quiet, with aftersync: a client waits, ms": [
+  2.89,
+  3.13,
+  2.98
+ ],
+ "quiet, with aftersync: until the database takes connections again, s": [
+  9.8,
+  9.8,
+  9.8
+ ],
+ "alone, with aftersync: told": [
+  9491,
+  10550,
+  11576
+ ],
+ "alone, with aftersync: told and gone": [
+  0,
+  0,
+  0
+ ],
+ "alone, with aftersync: the table and its index are whole": [
+  "yes",
+  "yes",
+  "yes"
+ ],
+ "alone, with aftersync: KiB the pool did not have when it died": [
+  48,
+  56,
+  36
+ ],
+ "alone, with aftersync: how far back the loss goes, ms": [
+  0,
+  0,
+  0
+ ],
+ "alone, with aftersync: rows a second": [
+  2468,
+  2485,
+  2513
+ ],
+ "alone, with aftersync: a client waits, ms": [
+  2.97,
+  2.94,
+  2.9
+ ],
+ "alone, with aftersync: until the database takes connections again, s": [
+  9.8,
+  9.8,
+  9.8
+ ]
+}
