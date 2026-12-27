@@ -1,39 +1,39 @@
 {
  "about": {
-  "commit": "3d8415f",
-  "virtax": "0.1.18",
+  "commit": "0b1a13d",
+  "virtax": "0.1.20",
   "server": {
-   "cores": 2,
-   "memory_gib": 8
+   "cores": 4,
+   "memory_gib": 16
   },
-  "run": "51263422284",
+  "run": "52129676396",
   "asked": [
    "2"
   ],
-  "began": "2026-12-23 06:16:11",
+  "began": "2026-12-27 15:26:27",
   "ended": true,
-  "a_synced_write_to_the_pool_ms": 9.98,
+  "a_synced_write_to_the_pool_ms": 10.0,
   "good": true
  },
  "each part, silent, plain virtax: told": [
-  22032,
-  23561
+  31440,
+  33361
  ],
  "each part, silent, plain virtax: gone": [
-  11704,
-  11893
+  16356,
+  16408
  ],
  "each part, silent, plain virtax: sound": [
   "yes",
   "yes"
  ],
  "each part, silent, plain virtax: behind_kib": [
-  86832,
-  47976
+  104488,
+  64532
  ],
  "each part, silent, replies held, nothing set aside: told": [
-  524,
-  581
+  515,
+  579
  ],
  "each part, silent, replies held, nothing set aside: gone": [
   0,
@@ -44,28 +44,28 @@
   "yes"
  ],
  "each part, silent, replies held, nothing set aside: behind_kib": [
-  188,
-  200
+  172,
+  212
  ],
  "each part, silent, copies set aside, replies not held: told": [
-  22560,
-  23165
+  30836,
+  32573
  ],
  "each part, silent, copies set aside, replies not held: gone": [
-  11956,
-  12000
+  16011,
+  16354
  ],
  "each part, silent, copies set aside, replies not held: sound": [
   "yes",
   "yes"
  ],
  "each part, silent, copies set aside, replies not held: behind_kib": [
-  49012,
-  49588
+  64128,
+  89968
  ],
  "each part, silent, with aftersync: told": [
-  531,
-  581
+  518,
+  584
  ],
  "each part, silent, with aftersync: gone": [
   0,
@@ -76,60 +76,60 @@
   "yes"
  ],
  "each part, silent, with aftersync: behind_kib": [
-  176,
-  164
+  172,
+  176
  ],
  "each part, copy, plain virtax: told": [
-  10463,
-  12206
+  15195,
+  16881
  ],
  "each part, copy, plain virtax: gone": [
-  10463,
-  12206
+  15195,
+  851
  ],
  "each part, copy, plain virtax: sound": [
   "yes",
   "yes"
  ],
  "each part, copy, plain virtax: behind_kib": [
-  108,
-  128
+  236,
+  280
  ],
  "each part, copy, replies held, nothing set aside: told": [
-  502,
-  568
+  517,
+  579
  ],
  "each part, copy, replies held, nothing set aside: gone": [
-  502,
-  568
+  517,
+  579
  ],
  "each part, copy, replies held, nothing set aside: sound": [
   "yes",
   "yes"
  ],
  "each part, copy, replies held, nothing set aside: behind_kib": [
-  60,
+  36,
   48
  ],
  "each part, copy, copies set aside, replies not held: told": [
-  10230,
-  11556
+  14716,
+  16825
  ],
  "each part, copy, copies set aside, replies not held: gone": [
-  0,
-  0
+  5,
+  59
  ],
  "each part, copy, copies set aside, replies not held: sound": [
   "yes",
   "yes"
  ],
  "each part, copy, copies set aside, replies not held: behind_kib": [
-  24,
-  48
+  496,
+  8276
  ],
  "each part, copy, with aftersync: told": [
-  506,
-  569
+  509,
+  576
  ],
  "each part, copy, with aftersync: gone": [
   0,
@@ -140,7 +140,7 @@
   "yes"
  ],
  "each part, copy, with aftersync: behind_kib": [
-  60,
-  60
+  56,
+  48
  ]
 }

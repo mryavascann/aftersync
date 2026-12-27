@@ -1,90 +1,90 @@
 {
  "about": {
-  "commit": "3d8415f",
-  "virtax": "0.1.18",
+  "commit": "0b1a13d",
+  "virtax": "0.1.23",
   "server": {
-   "cores": 2,
-   "memory_gib": 8
+   "cores": 4,
+   "memory_gib": 16
   },
-  "run": "51263422284",
+  "run": "52129676396",
   "asked": [
    "4"
   ],
-  "began": "2026-12-23 06:15:45",
+  "began": "2026-12-27 15:26:25",
   "ended": true,
-  "a_synced_write_to_the_pool_ms": 0.1,
+  "a_synced_write_to_the_pool_ms": 0.2,
   "good": true
  },
  "plain virtax, nothing written, MB a second": {
-  "median": 516.0,
-  "worst": 488,
+  "median": 865.5,
+  "worst": 800,
   "all": [
-   488,
-   491,
-   513,
-   514,
-   514,
-   515,
-   517,
-   519,
-   520,
-   525,
-   525,
-   531
+   800,
+   801,
+   811,
+   822,
+   823,
+   865,
+   866,
+   866,
+   886,
+   895,
+   906,
+   907
   ]
  },
  "plain virtax, while it writes 16 KiB and flushes, again and again, MB a second": {
-  "median": 467.5,
-  "worst": 438,
+  "median": 830.5,
+  "worst": 780,
   "all": [
-   438,
-   451,
-   458,
-   459,
-   465,
-   467,
-   468,
-   473,
-   474,
-   479,
-   479,
-   488
+   780,
+   796,
+   796,
+   803,
+   803,
+   824,
+   837,
+   840,
+   846,
+   846,
+   861,
+   880
   ]
  },
  "with aftersync, nothing written, MB a second": {
-  "median": 510.5,
-  "worst": 474,
+  "median": 869.5,
+  "worst": 785,
   "all": [
-   474,
-   480,
-   492,
-   498,
-   498,
-   507,
-   514,
-   517,
-   517,
-   521,
-   521,
-   525
+   785,
+   802,
+   822,
+   833,
+   853,
+   867,
+   872,
+   883,
+   934,
+   934,
+   935,
+   944
   ]
  },
  "with aftersync, while it writes 16 KiB and flushes, again and again, MB a second": {
-  "median": 406.5,
-  "worst": 367,
+  "median": 797.0,
+  "worst": 628,
   "all": [
-   367,
-   396,
-   400,
-   403,
-   403,
-   406,
-   407,
-   411,
-   414,
-   414,
-   421,
-   426
+   628,
+   768,
+   777,
+   785,
+   786,
+   794,
+   800,
+   805,
+   807,
+   814,
+   820,
+   825
   ]
  },
  "plain virtax, nothing written: frames the server's kernel threw away, segments the machine sent again": [
@@ -144,33 +144,33 @@
  "with aftersync, while it writes: frames the server's kernel threw away, segments the machine sent again": [
   [
    0,
-   11
+   32
   ],
   [
    0,
-   64
+   46
   ],
   [
    0,
-   3
+   25
   ],
   [
    0,
-   79
+   7
   ]
  ],
  "flushes a second meanwhile": {
   "plain virtax": [
-   60,
-   62,
-   59,
-   61
+   83,
+   83,
+   83,
+   82
   ],
   "with aftersync": [
-   68,
-   68,
-   64,
-   65
+   85,
+   84,
+   84,
+   84
   ]
  }
 }

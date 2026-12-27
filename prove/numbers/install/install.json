@@ -1,132 +1,132 @@
 {
  "about": {
-  "commit": "3d8415f",
-  "virtax": "0.1.18",
+  "commit": "0b1a13d",
+  "virtax": "0.1.23",
   "server": {
-   "cores": 2,
-   "memory_gib": 8
+   "cores": 4,
+   "memory_gib": 16
   },
-  "run": "51263422284",
+  "run": "52129676396",
   "asked": [],
-  "began": "2026-12-23 06:15:16",
+  "began": "2026-12-27 15:27:24",
   "ended": true,
   "good": true
  },
  "nothing done, plain virtax": {
-  "told": 8857,
+  "told": 13473,
   "gone": 0,
-  "nobody_answered_ms": 7,
-  "wait_ms": 3.82,
+  "nobody_answered_ms": 13,
+  "wait_ms": 2.53,
   "neighbour": {
-   "told": 9700,
+   "told": 13499,
    "gone": 0,
-   "nobody_answered_ms": 7,
-   "wait_ms": 3.46
+   "nobody_answered_ms": 13,
+   "wait_ms": 2.53
   },
   "took_s": 0.0,
   "connections_that_broke": 0,
   "same_machines": true
  },
  "a copy taken, plain virtax, 1": {
-  "told": 5333,
+  "told": 8083,
   "gone": 0,
-  "nobody_answered_ms": 8,
-  "wait_ms": 3.73,
+  "nobody_answered_ms": 34,
+  "wait_ms": 2.43,
   "neighbour": {
-   "told": 5352,
+   "told": 8173,
    "gone": 0,
-   "nobody_answered_ms": 7,
-   "wait_ms": 3.75
+   "nobody_answered_ms": 37,
+   "wait_ms": 2.42
   },
   "took_s": 0.0,
   "connections_that_broke": 0,
   "same_machines": true
  },
  "a copy taken, plain virtax, 2": {
-  "told": 5177,
+  "told": 7868,
   "gone": 0,
-  "nobody_answered_ms": 13,
-  "wait_ms": 3.85,
+  "nobody_answered_ms": 10,
+  "wait_ms": 2.49,
   "neighbour": {
-   "told": 5551,
+   "told": 7638,
    "gone": 0,
-   "nobody_answered_ms": 9,
-   "wait_ms": 3.6
+   "nobody_answered_ms": 10,
+   "wait_ms": 2.56
   },
   "took_s": 0.0,
   "connections_that_broke": 0,
   "same_machines": true
  },
  "installed": {
-  "told": 9884,
+  "told": 13742,
   "gone": 0,
-  "nobody_answered_ms": 204,
-  "wait_ms": 4.12,
+  "nobody_answered_ms": 202,
+  "wait_ms": 2.99,
   "neighbour": {
-   "told": 9765,
+   "told": 12837,
    "gone": 0,
-   "nobody_answered_ms": 211,
-   "wait_ms": 4.13
+   "nobody_answered_ms": 209,
+   "wait_ms": 3.25
   },
-  "took_s": 1.2,
+  "took_s": 1.8,
   "connections_that_broke": 0,
   "same_machines": true
  },
  "our program killed": {
-  "told": 12268,
+  "told": 11895,
   "gone": 0,
-  "nobody_answered_ms": 99,
-  "wait_ms": 3.86,
+  "nobody_answered_ms": 34,
+  "wait_ms": 4.08,
   "neighbour": {
-   "told": 11345,
+   "told": 11562,
    "gone": 0,
-   "nobody_answered_ms": 211,
-   "wait_ms": 4.24
+   "nobody_answered_ms": 33,
+   "wait_ms": 4.22
   },
   "took_s": 2.0,
   "connections_that_broke": 0,
   "same_machines": true
  },
  "the storage server started again": {
-  "told": 15043,
+  "told": 14349,
   "gone": 0,
-  "nobody_answered_ms": 1630,
-  "wait_ms": 3.63,
+  "nobody_answered_ms": 1606,
+  "wait_ms": 3.26,
   "neighbour": {
-   "told": 15366,
+   "told": 14716,
    "gone": 0,
-   "nobody_answered_ms": 1586,
-   "wait_ms": 3.57
+   "nobody_answered_ms": 1606,
+   "wait_ms": 3.18
   },
-  "took_s": 1.5,
+  "took_s": 1.1,
   "connections_that_broke": 0,
   "same_machines": true
  },
  "the storage server killed": {
-  "told": 8250,
+  "told": 8939,
   "gone": 0,
-  "nobody_answered_ms": 3208,
-  "wait_ms": 3.85,
+  "nobody_answered_ms": 3240,
+  "wait_ms": 3.44,
   "neighbour": {
-   "told": 7780,
+   "told": 8276,
    "gone": 0,
-   "nobody_answered_ms": 3169,
-   "wait_ms": 4.05
+   "nobody_answered_ms": 3220,
+   "wait_ms": 3.76
   },
   "took_s": 0.0,
   "connections_that_broke": 0,
   "same_machines": true
  },
  "the unit that mends asked to stop": {
-  "told": 9213,
+  "told": 9853,
   "gone": 0,
-  "nobody_answered_ms": 26,
-  "wait_ms": 3.8,
+  "nobody_answered_ms": 37,
+  "wait_ms": 3.23,
   "neighbour": {
-   "told": 9612,
+   "told": 9101,
    "gone": 0,
-   "nobody_answered_ms": 9,
-   "wait_ms": 3.67
+   "nobody_answered_ms": 37,
+   "wait_ms": 3.52
   },
   "took_s": 0.0,
   "connections_that_broke": 0,
@@ -134,82 +134,91 @@
  },
  "set aside by all this": [],
  "nothing done": {
-  "told": 9696,
+  "told": 8756,
   "gone": 0,
-  "nobody_answered_ms": 35,
-  "wait_ms": 3.53,
+  "nobody_answered_ms": 168,
+  "wait_ms": 3.12,
   "neighbour": {
-   "told": 9629,
+   "told": 8672,
    "gone": 0,
-   "nobody_answered_ms": 14,
-   "wait_ms": 3.59
+   "nobody_answered_ms": 173,
+   "wait_ms": 3.16
   },
   "took_s": 0.0,
   "connections_that_broke": 0,
   "same_machines": true
  },
  "a copy taken, 1": {
-  "told": 5131,
+  "told": 3368,
   "gone": 0,
-  "nobody_answered_ms": 37,
-  "wait_ms": 3.84,
+  "nobody_answered_ms": 226,
+  "wait_ms": 3.65,
   "neighbour": {
-   "told": 5517,
+   "told": 3707,
    "gone": 0,
-   "nobody_answered_ms": 28,
-   "wait_ms": 3.62
+   "nobody_answered_ms": 227,
+   "wait_ms": 3.31
   },
   "took_s": 0.0,
   "connections_that_broke": 0,
   "same_machines": true
  },
  "a copy taken, 2": {
-  "told": 5060,
+  "told": 3156,
   "gone": 0,
-  "nobody_answered_ms": 19,
-  "wait_ms": 4.04,
+  "nobody_answered_ms": 220,
+  "wait_ms": 4.09,
   "neighbour": {
-   "told": 5375,
+   "told": 3134,
    "gone": 0,
-   "nobody_answered_ms": 10,
-   "wait_ms": 3.77
+   "nobody_answered_ms": 201,
+   "wait_ms": 4.19
   },
-  "took_s": 0.0,
+  "took_s": 0.2,
   "connections_that_broke": 0,
   "same_machines": true
  },
  "a copy taken, 3": {
-  "told": 4829,
+  "told": 3681,
   "gone": 0,
-  "nobody_answered_ms": 22,
-  "wait_ms": 4.2,
+  "nobody_answered_ms": 174,
+  "wait_ms": 4.08,
   "neighbour": {
-   "told": 5270,
+   "told": 3657,
    "gone": 0,
-   "nobody_answered_ms": 52,
-   "wait_ms": 3.86
+   "nobody_answered_ms": 175,
+   "wait_ms": 4.14
   },
   "took_s": 0.0,
   "connections_that_broke": 0,
   "same_machines": true
  },
  "shut down in order": {
-  "told": 6338,
+  "told": 3368,
   "gone": 0,
   "set_aside": []
  },
- "taken away": {
-  "told": 9924,
+ "the storage server's directory lost: what is said": "Error: /var/lib/virtax/storage/layers is not there, and 2 layers were open in it when the server died. Is its disk mounted? If they were given up on purpose, remove /var/lib/aftersync/open.json\ninactive\nfailed",
+ "the storage server's directory lost": {
+  "told": 4411,
   "gone": 0,
-  "nobody_answered_ms": 12,
-  "wait_ms": 4.0,
   "neighbour": {
-   "told": 9822,
+   "told": 4406,
+   "gone": 0
+  }
+ },
+ "taken away": {
+  "told": 12402,
+  "gone": 0,
+  "nobody_answered_ms": 186,
+  "wait_ms": 3.13,
+  "neighbour": {
+   "told": 12353,
    "gone": 0,
-   "nobody_answered_ms": 11,
-   "wait_ms": 4.04
+   "nobody_answered_ms": 185,
+   "wait_ms": 3.18
   },
-  "took_s": 1.1,
+  "took_s": 1.3,
   "connections_that_broke": 0,
   "same_machines": true
  },

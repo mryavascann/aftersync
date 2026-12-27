@@ -1,56 +1,56 @@
 {
  "about": {
-  "commit": "7778e73",
-  "virtax": "0.1.18",
+  "commit": "0b1a13d",
+  "virtax": "0.1.23",
   "server": {
-   "cores": 2,
-   "memory_gib": 8
+   "cores": 4,
+   "memory_gib": 16
   },
-  "run": "51274693422",
+  "run": "52129676396",
   "asked": [
    "storex2"
   ],
-  "began": "2026-12-23 07:22:15",
+  "began": "2026-12-27 15:27:19",
   "ended": true,
-  "a_synced_write_to_the_pool_ms": 10.12,
+  "a_synced_write_to_the_pool_ms": 10.28,
   "good": true
  },
- "virtax, when all of its store is gone": "2026-12-23T07:23:46.072094Z ERROR virtax_storage::engine::engine: a live layer the volume's record has open on this worker is not in this store, which is new to this server: what the pool has of it may lack its newest writes, so it is not served here volume=dsk_f874adcc798caa1d50df layer=dsk_f874adcc798caa1d50df.18f3d11feb526ed0 store=\"6476af889dc03d39a2a9a123a4ccbbee\"",
+ "virtax, when all of its store is gone": "2026-12-27T15:28:44.523028Z ERROR virtax_storage::engine::engine: a live layer the volume's record has open on this worker is not in this store, which is new to this server: what the pool has of it may lack its newest writes, so it is not served here volume=dsk_98a08a9f474320e41a58 layer=dsk_98a08a9f474320e41a58.18f525e956253d15 store=\"c799ff01fc3cb25a7e476133af54d353\"",
  "store, plain virtax: told": [
-  11635,
-  12648
+  15681,
+  17218
  ],
  "store, plain virtax: told and gone": [
-  34,
-  68
+  107,
+  53
  ],
  "store, plain virtax: the table and its index are whole": [
   "yes",
   "yes"
  ],
  "store, plain virtax: KiB the pool did not have when it died": [
-  388,
-  600
+  528,
+  800
  ],
  "store, plain virtax: how far back the loss goes, ms": [
-  12,
-  23
+  26,
+  11
  ],
  "store, plain virtax: rows a second": [
-  3986,
-  3923
+  5418,
+  5290
  ],
  "store, plain virtax: a client waits, ms": [
-  1.88,
-  1.9
+  1.37,
+  1.39
  ],
  "store, plain virtax: until the database takes connections again, s": [
-  9.3,
-  9.4
+  8.7,
+  8.7
  ],
  "store, with aftersync: told": [
-  521,
-  588
+  498,
+  560
  ],
  "store, with aftersync: told and gone": [
   0,
@@ -61,23 +61,23 @@
   "yes"
  ],
  "store, with aftersync: KiB the pool did not have when it died": [
-  24,
-  68
+  48,
+  60
  ],
  "store, with aftersync: how far back the loss goes, ms": [
   0,
   0
  ],
  "store, with aftersync: rows a second": [
-  185,
-  185
+  176,
+  176
  ],
  "store, with aftersync: a client waits, ms": [
-  42.37,
-  42.52
+  43.77,
+  43.63
  ],
  "store, with aftersync: until the database takes connections again, s": [
-  8.8,
-  9.2
+  8.7,
+  8.7
  ]
 }

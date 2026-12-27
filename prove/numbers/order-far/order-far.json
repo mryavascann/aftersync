@@ -1,139 +1,112 @@
 {
  "about": {
-  "commit": "3d8415f",
-  "virtax": "0.1.18",
+  "commit": "0b1a13d",
+  "virtax": "0.1.23",
   "server": {
-   "cores": 2,
-   "memory_gib": 8
+   "cores": 4,
+   "memory_gib": 16
   },
-  "run": "51263422284",
+  "run": "52129676396",
   "asked": [
-   "gone@100x2",
-   "power@100x2"
+   "gone@100x4"
   ],
-  "began": "2026-12-23 06:15:51",
+  "began": "2026-12-27 15:26:36",
   "ended": true,
-  "a_synced_write_to_the_pool_ms": 10.21,
+  "a_synced_write_to_the_pool_ms": 10.0,
+  "the_pool_takes_mb_a_second": 40,
   "good": true
  },
  "gone, plain virtax, 100 ms after the new layer began": [
   {
    "counts": true,
-   "later_without_earlier": 78,
-   "first_missing": 1453,
-   "last_there": 3611,
-   "there": 1531,
+   "later_without_earlier": 174,
+   "first_missing": 1926,
+   "last_there": 8069,
+   "there": 2100,
    "stretches": [
     [
      0,
-     1452
+     1925
     ],
     [
-     3534,
-     3611
+     7896,
+     8069
     ]
    ],
-   "confirmed": 3679,
-   "new_layer_from": 3534,
-   "new_layer_records": 122,
-   "behind_kib": 150112,
-   "layer_changed_after_ms": 996
+   "confirmed": 8242,
+   "new_layer_from": 7896,
+   "new_layer_records": 248,
+   "behind_kib": 492260,
+   "layer_changed_after_ms": 1397
   },
   {
    "counts": true,
-   "later_without_earlier": 120,
-   "first_missing": 1610,
-   "last_there": 4484,
-   "there": 1730,
+   "later_without_earlier": 108,
+   "first_missing": 1926,
+   "last_there": 6397,
+   "there": 2034,
    "stretches": [
     [
      0,
-     1609
+     1925
     ],
     [
-     4365,
-     4484
+     6290,
+     6397
     ]
    ],
-   "confirmed": 4546,
-   "new_layer_from": 4365,
-   "new_layer_records": 164,
-   "behind_kib": 199192,
-   "layer_changed_after_ms": 984
+   "confirmed": 6595,
+   "new_layer_from": 6290,
+   "new_layer_records": 238,
+   "behind_kib": 379752,
+   "layer_changed_after_ms": 1020
+  },
+  {
+   "counts": true,
+   "later_without_earlier": 201,
+   "first_missing": 1926,
+   "last_there": 7267,
+   "there": 2127,
+   "stretches": [
+    [
+     0,
+     1925
+    ],
+    [
+     7067,
+     7267
+    ]
+   ],
+   "confirmed": 7390,
+   "new_layer_from": 7067,
+   "new_layer_records": 269,
+   "behind_kib": 434816,
+   "layer_changed_after_ms": 1156
+  },
+  {
+   "counts": true,
+   "later_without_earlier": 149,
+   "first_missing": 1926,
+   "last_there": 5539,
+   "there": 2075,
+   "stretches": [
+    [
+     0,
+     1925
+    ],
+    [
+     5391,
+     5539
+    ]
+   ],
+   "confirmed": 5721,
+   "new_layer_from": 5391,
+   "new_layer_records": 290,
+   "behind_kib": 320948,
+   "layer_changed_after_ms": 262
   }
  ],
  "gone, with aftersync, 100 ms after the new layer began": [
-  {
-   "counts": true,
-   "later_without_earlier": 0,
-   "first_missing": 2889,
-   "last_there": 2888,
-   "there": 2889,
-   "stretches": [
-    [
-     0,
-     2888
-    ]
-   ],
-   "confirmed": 4666,
-   "new_layer_from": 4589,
-   "new_layer_records": 58,
-   "behind_kib": 185388,
-   "layer_changed_after_ms": 365
-  },
-  {
-   "counts": true,
-   "later_without_earlier": 0,
-   "first_missing": 1902,
-   "last_there": 1901,
-   "there": 1902,
-   "stretches": [
-    [
-     0,
-     1901
-    ]
-   ],
-   "confirmed": 4094,
-   "new_layer_from": 3946,
-   "new_layer_records": 113,
-   "behind_kib": 147036,
-   "layer_changed_after_ms": 1522
-  }
- ],
- "power, plain virtax, 100 ms after the new layer began": [
-  {
-   "counts": true,
-   "later_without_earlier": 0,
-   "first_missing": 963,
-   "last_there": 962,
-   "there": 963,
-   "stretches": [
-    [
-     0,
-     962
-    ]
-   ],
-   "confirmed": 4471,
-   "new_layer_from": 4202,
-   "new_layer_records": 243,
-   "behind_kib": 172876,
-   "layer_changed_after_ms": 934
-  },
-  {
-   "counts": true,
-   "later_without_earlier": 0,
-   "first_missing": 0,
-   "last_there": -1,
-   "there": 0,
-   "stretches": [],
-   "confirmed": 3833,
-   "new_layer_from": 3497,
-   "new_layer_records": 323,
-   "behind_kib": 133588,
-   "layer_changed_after_ms": 169
-  }
- ],
- "power, with aftersync, 100 ms after the new layer began": [
   {
    "counts": true,
    "later_without_earlier": 0,
@@ -146,29 +119,65 @@
      1925
     ]
    ],
-   "confirmed": 6842,
-   "new_layer_from": 6633,
-   "new_layer_records": 189,
-   "behind_kib": 333916,
-   "layer_changed_after_ms": 1601
+   "confirmed": 10676,
+   "new_layer_from": 10066,
+   "new_layer_records": 435,
+   "behind_kib": 655020,
+   "layer_changed_after_ms": 2344
   },
   {
    "counts": true,
    "later_without_earlier": 0,
-   "first_missing": 1423,
-   "last_there": 1422,
-   "there": 1423,
+   "first_missing": 1926,
+   "last_there": 1925,
+   "there": 1926,
    "stretches": [
     [
      0,
-     1422
+     1925
     ]
    ],
-   "confirmed": 4116,
-   "new_layer_from": 4001,
-   "new_layer_records": 95,
-   "behind_kib": 182532,
-   "layer_changed_after_ms": 969
+   "confirmed": 9456,
+   "new_layer_from": 8905,
+   "new_layer_records": 419,
+   "behind_kib": 574116,
+   "layer_changed_after_ms": 2067
+  },
+  {
+   "counts": true,
+   "later_without_earlier": 0,
+   "first_missing": 1926,
+   "last_there": 1925,
+   "there": 1926,
+   "stretches": [
+    [
+     0,
+     1925
+    ]
+   ],
+   "confirmed": 6713,
+   "new_layer_from": 6416,
+   "new_layer_records": 232,
+   "behind_kib": 387368,
+   "layer_changed_after_ms": 813
+  },
+  {
+   "counts": true,
+   "later_without_earlier": 0,
+   "first_missing": 963,
+   "last_there": 962,
+   "there": 963,
+   "stretches": [
+    [
+     0,
+     962
+    ]
+   ],
+   "confirmed": 6166,
+   "new_layer_from": 5699,
+   "new_layer_records": 394,
+   "behind_kib": 408260,
+   "layer_changed_after_ms": 317
   }
  ]
 }

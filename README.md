@@ -5,7 +5,7 @@
 ![Every acknowledged row of one run, as a dot. With plain virtax the last of them are missing after the server's death; with aftersync none is.](docs/one-death.png)
 
 <!-- picture -->
-One death on each side: the pool beside the server stops answering, and 3 s later the server dies, and its own copy of the disk with it. Plain virtax went on acknowledging rows and lost 12,120 of 27,806. With aftersync the clients waited, and none of 8,522 was lost, although aftersync's own program had been killed 4.5 s before ([every row](prove/numbers/silent-0/silent-0.json)).
+One death on each side: the pool beside the server stops answering, and 6 s later the server dies, and its own copy of the disk with it. Plain virtax went on acknowledging rows and lost 40,166 of 121,292. With aftersync the clients waited, and none of 15,499 was lost, although aftersync's own program had been killed 8.5 s before ([every row](prove/numbers/silent-0/silent-0.json)).
 <!-- /picture -->
 
 A database acknowledges a commit once its disk has confirmed a flush. On virtax a flush [returns as soon as the storage server has the write](https://docs.virtax.dev/internals/storage), and the write reaches the pool in the background. That keeps a machine's disk fast. It also means that a server that dies can lose what it had not pushed ([the docs put it at up to 2 GiB per disk](https://docs.virtax.dev/concepts/disks)), and rows that a client saw acknowledged can be among it. [No setting makes a flush wait for the pool](https://github.com/boxd-sh/virtax/blob/v0.1.23/sdk/rust/src/disk.rs#L90).
@@ -17,7 +17,7 @@ aftersync does three things about that:
 3. **Where virtax is older than 0.1.21, it sets a short local copy aside.** After a power cut the server's own copy of a layer can end earlier than the pool's, and [such a virtax can open it all the same](#two-holes-we-found-on-the-way). aftersync moves that copy away before virtax starts, and virtax reads the layer from the pool. Since 0.1.21 virtax finds out itself which copy it may read, and aftersync leaves them alone.
 
 <!-- price -->
-The price is latency, and it depends on the pool. With one 10 ms away, a client of the Postgres below waits 42 ms for a row instead of 2. An upload to Nextcloud, with 41 flushes, takes 246 ms instead of 217, and 1,275 if every flush waits ([more of this](#what-it-costs)).
+The price is latency, and it depends on the pool. With one 10 ms away, a client of the Postgres below waits 42 ms for a row instead of 1. An upload to Nextcloud, with 41 flushes, takes 289 ms instead of 264, and 1,649 if every flush waits ([more of this](#what-it-costs)).
 <!-- /price -->
 
 ## Check it
@@ -45,14 +45,14 @@ Each cell says how many acknowledged rows were **lost**, of how many, added up o
 | How the server dies | Pool | Plain virtax | With aftersync | Deaths on each side |
 |---|---|---|---|---|
 <!-- cuts -->
-| Disk lost | 10 ms away | **175** of 53,305 | **0** of 2,546 | 4 |
-| Disk lost, when the pool had not answered for 3 s | 10 ms away | **25,167** of 48,891 | **0** of 1,138 | 2 |
-| Power cut | 10 ms away | **14,278** of 37,733 | **0** of 2,367 | 3 |
-| Power cut, right after the machine was captured | 10 ms away | **36,418** of 36,418 | **0** of 1,800 | 3 |
+| Disk lost | 10 ms away | **1,486** of 93,697 | **0** of 2,549 | 4 |
+| Disk lost, when the pool had not answered for 3 s | 10 ms away | **45,867** of 89,288 | **0** of 1,459 | 2 |
+| Power cut | 10 ms away | **189** of 67,359 | **0** of 2,206 | 3 |
+| Power cut, right after the machine was captured | 10 ms away | **77** of 66,117 | **0** of 1,133 | 3 |
 <!-- /cuts -->
 
 <!-- total -->
-In this table and the folded one below, the server died 59 times with aftersync, with 257,555 acknowledged rows. None was lost.
+In this table and the folded one below, the server died 59 times with aftersync, with 280,701 acknowledged rows. None was lost.
 <!-- /total -->
 
 We simulate a power cut: the file system is shut down without writing anything more (`EXT4_IOC_SHUTDOWN`), every virtax process is killed, the file system is mounted again and virtax starts. It then goes on from its local copy, or from the pool [where that has more](#two-holes-we-found-on-the-way).
@@ -62,21 +62,21 @@ We simulate a power cut: the file system is shut down without writing anything m
 | How the server dies | Pool | Plain virtax | With aftersync | Deaths on each side |
 |---|---|---|---|---|
 <!-- more -->
-| Disk lost | beside the server | **6,400** of 91,210 | **0** of 52,030 | 5 |
-| All of the storage server's directory lost, and virtax then told to go on from the pool | 10 ms away | **102** of 24,283 | **0** of 1,109 | 2 |
-| Power cut | beside the server | **14,950** of 58,644 | **0** of 31,728 | 4 |
-| Power cut, right after the machine was captured | beside the server | **22,110** of 48,150 | **0** of 37,354 | 4 |
-| Power cut, one second after the pool had everything | 10 ms away | **0** of 22,349 | **0** of 1,747 | 2 |
-| Power cut, one second after the pool had everything | beside the server | **0** of 35,492 | **0** of 31,423 | 3 |
-| Disk lost, with aftersync's own program killed before | 10 ms away | not run | **0** of 1,379 | 3 |
-| Disk lost, with aftersync's own program killed before | beside the server | not run | **0** of 30,859 | 3 |
-| Disk lost, with the database on two disks | 10 ms away | **496** of 86,068 | **0** of 3,183 | 3 |
-| Disk lost, when the pool had not answered for 8 s | 10 ms away | **52,855** of 79,203 | **0** of 1,527 | 1 |
-| Power cut, when the pool had not answered for 6 s and the disk was copied twice meanwhile | 10 ms away | **101,009** of 101,009 | **0** of 611 | 2 |
-| Two power cuts: before the first the disk is copied twice, the pool does not answer and aftersync's program is killed; after it all of the disk is read and more is written | beside the server | not run | **0** of 31,937 | 3 × 2 |
-| Disk lost, with Redis (`appendfsync always`) in place of Postgres | 10 ms away | **50** of 51,512 | **0** of 2,411 | 3 |
-| Disk lost, with Redis (`appendfsync always`) in place of Postgres | beside the server | **14** of 37,752 | **0** of 22,033 | 3 |
-| Disk lost, with Gitea in place of Postgres, and issues in place of rows | beside the server | **0** of 370 | **0** of 373 | 3 |
+| Disk lost | beside the server | **245** of 113,191 | **0** of 59,092 | 5 |
+| All of the storage server's directory lost, and virtax then told to go on from the pool | 10 ms away | **160** of 32,899 | **0** of 1,058 | 2 |
+| Power cut | beside the server | **4** of 86,150 | **0** of 40,075 | 4 |
+| Power cut, right after the machine was captured | beside the server | **0** of 82,190 | **0** of 37,373 | 4 |
+| Power cut, one second after the pool had everything | 10 ms away | **0** of 38,248 | **0** of 1,504 | 2 |
+| Power cut, one second after the pool had everything | beside the server | **0** of 56,946 | **0** of 26,591 | 3 |
+| Disk lost, with aftersync's own program killed before | 10 ms away | not run | **0** of 2,357 | 3 |
+| Disk lost, with aftersync's own program killed before | beside the server | not run | **0** of 26,502 | 3 |
+| Disk lost, with the database on two disks | 10 ms away | **638** of 88,211 | **0** of 4,113 | 3 |
+| Disk lost, when the pool had not answered for 8 s | 10 ms away | **53,085** of 80,432 | **0** of 1,489 | 1 |
+| Power cut, when the pool had not answered for 6 s and the disk was copied twice meanwhile | 10 ms away | **3,350** of 103,621 | **0** of 1,131 | 2 |
+| Two power cuts: before the first the disk is copied twice, the pool does not answer and aftersync's program is killed; after it all of the disk is read and more is written | beside the server | not run | **0** of 23,797 | 3 × 2 |
+| Disk lost, with Redis (`appendfsync always`) in place of Postgres | 10 ms away | **4,948** of 113,842 | **0** of 4,128 | 3 |
+| Disk lost, with Redis (`appendfsync always`) in place of Postgres | beside the server | **626** of 103,202 | **0** of 43,755 | 3 |
+| Disk lost, with Gitea in place of Postgres, and issues in place of rows | beside the server | **0** of 393 | **0** of 389 | 3 |
 <!-- /more -->
 
 </details>
@@ -86,27 +86,25 @@ What the clients saw meanwhile:
 | Pool | | Plain virtax | With aftersync |
 |---|---|---|---|
 <!-- rates -->
-| beside the server | A client waits, median | 1.4 ms | 2.5 ms |
-| beside the server | Rows a second, all eight | 4,453 | 2,738 |
-| 10 ms away | A client waits, median | 1.9 ms | 41.6 ms |
-| 10 ms away | Rows a second, all eight | 3,855 | 188 |
+| beside the server | A client waits, median | 1.1 ms | 2.1 ms |
+| beside the server | Rows a second, all eight | 6,202 | 3,117 |
+| 10 ms away | A client waits, median | 1.0 ms | 41.5 ms |
+| 10 ms away | Rows a second, all eight | 6,891 | 170 |
 <!-- /rates -->
 
 A push to the pool that is 10 ms away takes about 20 ms, and what is written while one is under way goes with the next. So a reply waits for one push or for two; here most waited for two.
 
 ## Two holes we found on the way
 
-**A later write without an earlier one.** Right after a copy, virtax pushes the old layer and the new one side by side. If the server dies while the old one is still on its way, the pool can hold a later write without an earlier one, although the machine flushed between the two. In one of these deaths records 0 to 1,609 and 4,365 to 4,484 came back, and nothing in between. A database relies on a flushed write being there when a later one is. With aftersync, a layer's push waits until the layers below it are in the pool.
+**A later write without an earlier one.** Right after a copy, virtax pushes the old layer and the new one side by side. If the server dies while the old one is still on its way, the pool can hold a later write without an earlier one, although the machine flushed between the two. In one of these deaths records 0 to 1,925 and 10,956 to 11,918 came back, and nothing in between. A database relies on a flushed write being there when a later one is. With aftersync, a layer's push waits until the layers below it are in the pool.
 
-Here a program writes numbered 64 KiB records and flushes each before the next, faster than the pool takes them: at most 40 MB a second. Each number is one death: how many records survived although an earlier one was missing.
+Here a program writes numbered 64 KiB records and flushes each before the next, faster than the pool takes them: a pool of 64 GiB, at most 40 MB a second. Each number is one death: how many records survived although an earlier one was missing.
 
 | How the server dies | Pool | Plain virtax | With aftersync |
 |---|---|---|---|
 <!-- order -->
-| Disk lost 100 ms after a copy | 10 ms away | 78 and 120 | 0 and 0 |
-| Power cut 100 ms after a copy | 10 ms away | 0 and 0 | 0 and 0 |
-
-A like experiment with the pool beside the server (`order-near`) did not finish: after a power cut with aftersync on, the machine was running, but for 90 s `sh` was not found in it.
+| Disk lost 600 ms after a copy | beside the server | 165, 963, 93, 963 | 0, 0, 0, 0 |
+| Disk lost 100 ms after a copy | 10 ms away | 174, 108, 201, 149 | 0, 0, 0, 0 |
 <!-- /order -->
 
 **A local copy that is shorter than the pool's, before virtax 0.1.21.** After a power cut, virtax opened the copy of a layer on the server's own disk. Unless the pool had the whole layer, it looked first whether the pool had a later 64 MiB file of it, but not how far the pool's last file went. While it ran, it synced that copy only before a checkpoint, as a rule once in 64 MiB of writes, and no more once a disk copy or a capture had frozen the layer. So the copy could end earlier than the pool's, and a server could lose rows that were already safe in the pool.
@@ -118,8 +116,8 @@ Holding replies did not help against that: the rows were in the pool, and virtax
 | How the server dies | Neither | Replies held only | Copies set aside only | Both |
 |---|---|---|---|---|
 <!-- parts -->
-| Disk lost, when the pool had not answered for 3 s | **23,597** of 45,593 | **0** of 1,105 | **23,956** of 45,725 | **0** of 1,112 |
-| Power cut, right after the machine was captured | **22,669** of 22,669 | **1,070** of 1,070 | **0** of 21,786 | **0** of 1,075 |
+| Disk lost, when the pool had not answered for 3 s | **32,764** of 64,801 | **0** of 1,094 | **32,365** of 63,409 | **0** of 1,102 |
+| Power cut, right after the machine was captured | **16,046** of 32,076 | **1,096** of 1,096 | **64** of 31,541 | **0** of 1,085 |
 <!-- /parts -->
 
 ## See it yourself
@@ -138,15 +136,15 @@ The script makes the server a virtax node, runs the clients in a network namespa
 <!-- proof -->
 ```text
 the server dies                                          acknowledged     lost   database intact
-disk lost, the pool was silent        plain virtax             31,349   16,666   yes
-disk lost, the pool was silent        with aftersync              454        0   yes
-power cut after a capture             plain virtax             14,857   14,857   yes
-power cut after a capture             with aftersync              454        0   yes
+disk lost, the pool was silent        plain virtax             44,430   22,730   yes
+disk lost, the pool was silent        with aftersync              557        0   yes
+power cut                             plain virtax             21,461      128   yes
+power cut                             with aftersync            1,054        0   yes
 ```
 <!-- /proof -->
 
 <!-- server -->
-Every number on this page comes from `prove/` and `film/`, run on GitHub's hosted runners (2 cores, 8 GiB of memory, nested virtualisation) with virtax 0.1.18. The raw results are in `prove/numbers/`, the logs [here](https://github.com/mryavascann/aftersync/actions/runs/51263422284) [and here](https://github.com/mryavascann/aftersync/actions/runs/51274693422).
+Every number on this page comes from `prove/` and `film/`, run on GitHub's hosted runners (4 cores, 16 GiB of memory, nested virtualisation) with virtax 0.1.23, but for the one table that names another. The raw results are in `prove/numbers/`, the logs [here](https://github.com/mryavascann/aftersync/actions/runs/52129676396).
 <!-- /server -->
 
 ## Put it on a node
@@ -224,18 +222,18 @@ Milliseconds until the client has its reply: the medians of two turns. The two p
 | | Flushes per reply | Pool | Plain virtax | With aftersync | Every flush waits |
 |---|---|---|---|---|---|
 <!-- cost -->
-| A row in Postgres, eight clients at once | 1, shared | beside the server | 2.4 | 3.1 to 3.8 | 2.7 to 3.2 |
-| A row in Postgres, eight clients at once | 1, shared | 10 ms away | 1.1 | 20 | 42 to 91 |
-| A new issue in Gitea | 26 | beside the server | 64 to 66 | 61 to 66 | 79 to 97 |
-| A new issue in Gitea | 26 | 10 ms away | 47 to 49 | 68 to 69 | 367 to 488 |
-| A small upload to Nextcloud | 41 | beside the server | 279 to 283 | 281 to 283 | 312 to 329 |
-| A small upload to Nextcloud | 41 | 10 ms away | 214 to 220 | 244 to 247 | 1,018 to 1,531 |
+| A row in Postgres, eight clients at once | 1, shared | beside the server | 1.3 | 1.6 to 2.5 | 1.4 to 1.5 |
+| A row in Postgres, eight clients at once | 1, shared | 10 ms away | 1.0 | 22 | 23 to 59 |
+| A new issue in Gitea | 26 | beside the server | 61 to 62 | 53 to 60 | 88 to 92 |
+| A new issue in Gitea | 26 | 10 ms away | 51 to 58 | 73 to 76 | 351 to 583 |
+| A small upload to Nextcloud | 41 | beside the server | 271 to 272 | 266 to 269 | 369 to 400 |
+| A small upload to Nextcloud | 41 | 10 ms away | 262 to 266 | 286 to 292 | 1,188 to 2,109 |
 <!-- /cost -->
 
 A row in Postgres waited for one push here, and mostly for two in the deaths above. With one flush per reply and the pool beside the server, aftersync saves nothing. The more flushes a reply takes, and the farther away the pool is, the more aftersync saves.
 
 <!-- stream -->
-A download from a machine runs at 510 MB/s with aftersync and 516 without. While the machine also writes and flushes, 64 to 68 times a second, it is 406 MB/s with aftersync and 468 without.
+A download from a machine runs at 870 MB/s with aftersync and 866 without. While the machine also writes and flushes, 84 to 85 times a second, it is 797 MB/s with aftersync and 830 without.
 <!-- /stream -->
 
 A machine that writes faster than its pool can take has its replies wait for the whole backlog. `aftersync status` shows how much that is.

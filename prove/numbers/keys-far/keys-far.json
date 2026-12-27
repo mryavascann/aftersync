@@ -1,49 +1,49 @@
 {
  "about": {
-  "commit": "3d8415f",
-  "virtax": "0.1.18",
+  "commit": "0b1a13d",
+  "virtax": "0.1.23",
   "server": {
-   "cores": 2,
-   "memory_gib": 8
+   "cores": 4,
+   "memory_gib": 16
   },
-  "run": "51263422284",
+  "run": "52129676396",
   "asked": [
    "3"
   ],
-  "began": "2026-12-23 06:15:27",
+  "began": "2026-12-27 15:26:58",
   "ended": true,
-  "a_synced_write_to_the_pool_ms": 10.32,
+  "a_synced_write_to_the_pool_ms": 10.29,
   "good": true
  },
  "redis, plain virtax: told": [
-  15612,
-  16999,
-  18901
+  36703,
+  37688,
+  39451
  ],
  "redis, plain virtax: told and gone": [
-  5,
-  45,
-  0
+  56,
+  211,
+  4681
  ],
  "redis, plain virtax: KiB the pool did not have when it died": [
-  1180,
-  1124,
-  1108
+  6760,
+  8884,
+  76204
  ],
  "redis, plain virtax: keys a second": [
-  3901,
-  3889,
-  3986
+  9187,
+  8635,
+  8268
  ],
  "redis, plain virtax: a client waits, ms": [
-  1.92,
-  1.91,
-  1.88
+  0.77,
+  0.77,
+  0.76
  ],
  "redis, with aftersync: told": [
-  739,
-  808,
-  864
+  1504,
+  824,
+  1800
  ],
  "redis, with aftersync: told and gone": [
   0,
@@ -51,18 +51,18 @@
   0
  ],
  "redis, with aftersync: KiB the pool did not have when it died": [
+  48,
   56,
-  84,
   48
  ],
  "redis, with aftersync: keys a second": [
-  188,
-  188,
-  185
+  379,
+  192,
+  383
  ],
  "redis, with aftersync: a client waits, ms": [
-  42.17,
-  42.53,
-  43.4
+  20.95,
+  41.87,
+  20.82
  ]
 }
