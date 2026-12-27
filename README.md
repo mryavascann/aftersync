@@ -1,11 +1,11 @@
 # aftersync
 
-**aftersync holds back what a virtax machine sends over the network until the pool, the shared storage behind its disks, has everything the machine had written by then.** When the server dies, the pool has every row that a client saw acknowledged. Nothing changes inside the machine, and virtax runs unmodified.
+**aftersync holds back what a virtax machine sends over the network until the pool, the shared storage behind its disks, has everything the machine had written by then.** When the server dies, the pool has every row that a client saw acknowledged. Nothing changes inside the machine, and virtax runs unmodified. [The video](https://youtu.be/FA7VrR7q7-g) shows one server die twice, without it and with it.
 
 ![Every acknowledged row of one run, as a dot. With plain virtax the last of them are missing after the server's death; with aftersync none is.](docs/one-death.png)
 
 <!-- picture -->
-One death on each side: the pool beside the server stops answering, and 6 s later the server dies, and its own copy of the disk with it. Plain virtax went on acknowledging rows and lost 40,166 of 121,292. With aftersync the clients waited, and none of 15,499 was lost, although aftersync's own program had been killed 8.5 s before ([every row](prove/numbers/silent-0/silent-0.json)).
+One death on each side: the pool, 2 ms away, stops answering, and 6 s later the server dies, and its own copy of the disk with it. Plain virtax went on acknowledging rows and lost 40,166 of 121,292. With aftersync the clients waited, and none of 15,499 was lost, although aftersync's own program had been killed 8.5 s before ([every row](prove/numbers/silent-0/silent-0.json)).
 <!-- /picture -->
 
 A database acknowledges a commit once its disk has confirmed a flush. On virtax a flush [returns as soon as the storage server has the write](https://docs.virtax.dev/internals/storage), and the write reaches the pool in the background. That keeps a machine's disk fast. It also means that a server that dies can lose what it had not pushed ([the docs put it at up to 2 GiB per disk](https://docs.virtax.dev/concepts/disks)), and rows that a client saw acknowledged can be among it. [No setting makes a flush wait for the pool](https://github.com/boxd-sh/virtax/blob/v0.1.23/sdk/rust/src/disk.rs#L90).
@@ -52,7 +52,7 @@ Each cell says how many acknowledged rows were **lost**, of how many, added up o
 <!-- /cuts -->
 
 <!-- total -->
-In this table and the folded one below, the server died 59 times with aftersync, with 280,701 acknowledged rows. None was lost.
+In this table and the folded one below, the server died 59 times with aftersync, with 280,701 acknowledged rows, keys and issues. None was lost.
 <!-- /total -->
 
 We simulate a power cut: the file system is shut down without writing anything more (`EXT4_IOC_SHUTDOWN`), every virtax process is killed, the file system is mounted again and virtax starts. It then goes on from its local copy, or from the pool [where that has more](#two-holes-we-found-on-the-way).
@@ -72,7 +72,7 @@ We simulate a power cut: the file system is shut down without writing anything m
 | Disk lost, with aftersync's own program killed before | beside the server | not run | **0** of 26,502 | 3 |
 | Disk lost, with the database on two disks | 10 ms away | **638** of 88,211 | **0** of 4,113 | 3 |
 | Disk lost, when the pool had not answered for 8 s | 10 ms away | **53,085** of 80,432 | **0** of 1,489 | 1 |
-| Power cut, when the pool had not answered for 6 s and the disk was copied twice meanwhile | 10 ms away | **3,350** of 103,621 | **0** of 1,131 | 2 |
+| Power cut, when the pool had not answered for 7 s and the disk was copied twice meanwhile | 10 ms away | **3,350** of 103,621 | **0** of 1,131 | 2 |
 | Two power cuts: before the first the disk is copied twice, the pool does not answer and aftersync's program is killed; after it all of the disk is read and more is written | beside the server | not run | **0** of 23,797 | 3 × 2 |
 | Disk lost, with Redis (`appendfsync always`) in place of Postgres | 10 ms away | **4,948** of 113,842 | **0** of 4,128 | 3 |
 | Disk lost, with Redis (`appendfsync always`) in place of Postgres | beside the server | **626** of 103,202 | **0** of 43,755 | 3 |
@@ -92,7 +92,7 @@ What the clients saw meanwhile:
 | 10 ms away | Rows a second, all eight | 6,891 | 170 |
 <!-- /rates -->
 
-A push to the pool that is 10 ms away takes about 20 ms, and what is written while one is under way goes with the next. So a reply waits for one push or for two; here most waited for two.
+A push to the pool that is 10 ms away takes about 20 ms, and what is written while one is under way goes with the next. So a reply waits for one push or for two; in seven of the ten deaths behind this table the median reply waited for two.
 
 ## Two holes we found on the way
 
@@ -122,11 +122,11 @@ Holding replies did not help against that: the rows were in the pool, and virtax
 
 ## See it yourself
 
-On a throwaway server (Ubuntu 26.04, `/dev/kvm`, 8 GiB of memory), as a user who may use `sudo`:
+On a throwaway server (Ubuntu 26.04 with `/dev/kvm`; ours had 4 cores and 16 GiB of memory), as a user who may use `sudo`:
 
 ```bash
 git clone https://github.com/mryavascann/aftersync && cd aftersync
-./prove.sh short     # about 5 minutes; without "short" about 8, with more ways to die and the order of writes
+./prove.sh short     # about 5 minutes; without "short" about 6, with more ways to die and the order of writes
 ```
 
 Without such a server: fork this repository, enable its workflows under Actions and start `one-command`. It does the same on a GitHub runner.
@@ -144,8 +144,10 @@ power cut                             with aftersync            1,054        0  
 <!-- /proof -->
 
 <!-- server -->
-Every number on this page comes from `prove/` and `film/`, run on GitHub's hosted runners (4 cores, 16 GiB of memory, nested virtualisation) with virtax 0.1.23, but for the one table that names another. The raw results are in `prove/numbers/`, the logs [here](https://github.com/mryavascann/aftersync/actions/runs/52129676396).
+Every result on this page comes from `prove/` and `film/`, run on GitHub's hosted runners (4 cores, 16 GiB of memory, nested virtualisation) with virtax 0.1.23, but for the one table that names another. The raw results are in `prove/numbers/`, the logs [here](https://github.com/mryavascann/aftersync/actions/runs/52129676396).
 <!-- /server -->
+
+They were measured with aftersync as it was at [0b1a13d](https://github.com/mryavascann/aftersync/tree/0b1a13d). What it does has not changed since, only what it says.
 
 ## Put it on a node
 
@@ -161,10 +163,11 @@ sudo ./install.sh remove     # removes everything it installed and the copies it
 
 To build it: `sudo apt install gcc make pkg-config clang libbpf-dev libelf-dev zlib1g-dev`, then `cargo build --release` with Rust from [rustup.rs](https://rustup.rs). `off` lasts through a restart of virtax, until `on` or another `./install.sh`. Machines keep running and connections stay open while it is installed. Replies pause once, until the pool has caught up.
 
+What `status` said in one of the runs, with the pool 10 ms away:
+
 ```text
 TAP              WAITING    OLDEST    WAITED      MEAN   LONGEST  DROPPED  WAITS FOR
-virtax-x76b7093        0     0.0ns        84    32.5ms    61.2ms        0  nothing: all is in the pool
-virtax-xebcc4be        1    13.1ms       101    27.5ms    49.5ms        0  lyr_03bfda43a46c82bbcaab (284 KiB on its way)
+virtax-xdda06ce        8    13.7ms      1522    18.6ms    50.0ms        0  dsk_75fbdc960136b9d3c0d3%2e18f525efadf88ad9 (180 KiB on its way)
 ```
 
 It is one Rust program with its eBPF inside, and two systemd units.

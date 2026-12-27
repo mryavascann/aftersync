@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a server's death takes with it, with and without aftersync, measured here.
-#   ./prove.sh            about 8 minutes, on a server that has nothing on it: Ubuntu 26.04 with /dev/kvm, 8 GiB of memory
+#   ./prove.sh            about 6 minutes, on a server that has nothing on it: Ubuntu 26.04 with /dev/kvm; ours had 16 GiB of memory
 #   ./prove.sh short      about 5 minutes: two deaths with plain virtax and two with aftersync
 # It makes the server a virtax node of its own, has clients in another network namespace add rows to a Postgres in a machine,
 # and lets the server die under them. What those clients were told is written down outside; what is there afterwards is counted.

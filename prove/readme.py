@@ -44,7 +44,7 @@ def middle(xs): return sorted(xs)[len(xs) // 2]
 LOST, WHOLE = "(told|told and gone|the table and its index are whole)", "the table and its index are whole"
 DEATHS = {"gone": "Disk lost", "store": "All of the storage server's directory lost, and virtax then told to go on from the pool", "silent": "Disk lost, when the pool had not answered for 3 s", "power": "Power cut", "copy": "Power cut, right after the machine was captured", "quiet": "Power cut, one second after the pool had everything",
           "alone": "Disk lost, with aftersync's own program killed before", "a database on two disks": "Disk lost, with the database on two disks", "the pool silent for 8 s, then the server gone": "Disk lost, when the pool had not answered for 8 s",
-          "stuck": "Power cut, when the pool had not answered for 6 s and the disk was copied twice meanwhile",
+          "stuck": "Power cut, when the pool had not answered for 7 s and the disk was copied twice meanwhile",
           "whole": "Two power cuts: before the first the disk is copied twice, the pool does not answer and aftersync's program is killed; after it all of the disk is read and more is written", "redis": "Disk lost, with Redis (`appendfsync always`) in place of Postgres", "gitea": "Disk lost, with Gitea in place of Postgres, and issues in place of rows"}
 TWICE = ("whole",)      # in each of these rounds the server dies two times
 FIRST = [("gone", FAR), ("silent", FAR), ("power", FAR), ("copy", FAR)]
@@ -81,7 +81,7 @@ def picture():
                 told, gone = len(side["rows"]), sum(not row[3] for row in side["rows"])
                 if side is b and gone: sys.exit(f"rows are gone with aftersync: {gone} in {path}")
                 if (told, gone) != (side["told"], side["gone"]): sys.exit(f"{path} has {told} rows with {gone} of them gone, and says {side['told']} and {side['gone']}")
-            return (f"One death on each side: the pool beside the server stops answering, and {a['died_s'] - a['silenced_s']:.0f} s later the server dies, and its own copy of the disk with it. Plain virtax went on acknowledging rows and lost {a['gone']:,} of {a['told']:,}. "
+            return (f"One death on each side: the pool, {r['about']['a_synced_write_to_the_pool_ms']:.0f} ms away, stops answering, and {a['died_s'] - a['silenced_s']:.0f} s later the server dies, and its own copy of the disk with it. Plain virtax went on acknowledging rows and lost {a['gone']:,} of {a['told']:,}. "
                     f"With aftersync the clients waited, and none of {b['told']:,} was lost, although aftersync's own program had been killed {b['died_s'] - b['killed_s']:.1f} s before ([every row](prove/{'/'.join(path.replace(os.sep, '/').split('/')[-3:])})).")
     return ""
 
@@ -92,7 +92,7 @@ def more(): return lost([(kind, pool) for kind in DEATHS for pool in (FAR, NEAR)
 
 def total():
     ours = [(2 if kind in TWICE else 1, c["told"]) for (kind, _, side), c in deaths().items() if side == WITH]
-    return f"In this table and the folded one below, the server died {sum(times * len(told) for times, told in ours)} times with aftersync, with {sum(sum(told) for _, told in ours):,} acknowledged rows. None was lost."
+    return f"In this table and the folded one below, the server died {sum(times * len(told) for times, told in ours)} times with aftersync, with {sum(sum(told) for _, told in ours):,} acknowledged rows, keys and issues. None was lost."
 
 
 def price():
@@ -185,7 +185,7 @@ def server():
     has = [r["about"]["server"] for r in found.values() if "server" in r["about"]]
     if not has: return ""
     cores, memory = (" or ".join(map(str, sorted({one[what] for one in has}))) for what in ("cores", "memory_gib"))
-    return (f"Every number on this page comes from `prove/` and `film/`, run on GitHub's hosted runners ({cores} cores, {memory} GiB of memory, nested virtualisation) with virtax {next(iter(virtax))}, but for the one table that names another. "
+    return (f"Every result on this page comes from `prove/` and `film/`, run on GitHub's hosted runners ({cores} cores, {memory} GiB of memory, nested virtualisation) with virtax {next(iter(virtax))}, but for the one table that names another. "
             f"The raw results are in `prove/numbers/`{runs()}.")
 
 
