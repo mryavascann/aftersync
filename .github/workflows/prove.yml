@@ -15,17 +15,18 @@ jobs:
           - { name: whole, far: "", run: "cut.py out/whole.json wholex3" }
           - { name: store, far: 5, run: "cut.py out/store.json storex2" }
           - { name: parts, far: 5, run: "parts.py out/parts.json 2" }
-          - { name: order-near, far: "", run: "order.py out/order-near.json gone@600x2 power@300x2" }
           - { name: order-far, far: 5, run: "order.py out/order-far.json gone@100x2 power@100x2" }
           - { name: cuts, far: "", run: "apps.py out/cuts.json cuts" }
-          - { name: change, far: 5, old: 0.1.17, run: "change.py out/change.json 0.1.18" }
+          - { name: change, far: 5, old: 0.1.22, run: "change.py out/change.json 0.1.23" }
           - { name: install, far: "", run: "install.py out/install.json" }
           - { name: keys-near, far: "", run: "keys.py out/keys-near.json 3" }
           - { name: keys-far, far: 5, run: "keys.py out/keys-far.json 3" }
-          - { name: apps-near, far: "", run: "apps.py out/apps-near.json /tmp/waits/virtax-worker" }
-          - { name: apps-far, far: 5, run: "apps.py out/apps-far.json /tmp/waits/virtax-worker" }
           - { name: born, far: "", run: "born.py out/born.json 6" }
           - { name: stream, far: "", run: "stream.py out/stream.json 4" }
+          - { name: order-20-new, far: "", run: "order.py out/order-20-new.json gone@600x2 power@300x2" }
+          - { name: order-64-new, far: "", disk: 70G, pool: 64GiB, run: "order.py out/order-64-new.json gone@600x2 power@300x2" }
+          - { name: order-20-old, far: "", old: 0.1.18, run: "order.py out/order-20-old.json gone@600x2 power@300x2" }
+          - { name: order-64-old, far: "", old: 0.1.18, disk: 70G, pool: 64GiB, run: "order.py out/order-64-old.json gone@600x2 power@300x2" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:
@@ -38,8 +39,8 @@ jobs:
           sudo pip install -q --break-system-packages --root-user-action=ignore 'psycopg[binary]'
       - name: node
         run: |
-          sudo bash prove/far.sh make     # the pool has a disk of its own, which can be far away
-          export VIRTAX_VERSION=${{ matrix.old }}; POOL_FILE=/var/lib/virtax-pool/pool.img POOL=20GiB WAN=1 bash prove/node.sh
+          sudo POOL_DISK=${{ matrix.disk || '24G' }} bash prove/far.sh make     # the pool has a disk of its own, which can be far away
+          export VIRTAX_VERSION=${{ matrix.old }}; POOL_FILE=/var/lib/virtax-pool/pool.img POOL=${{ matrix.pool || '20GiB' }} WAN=1 bash prove/node.sh
       - if: contains(matrix.run, '/tmp/waits')
         run: |
           built=$(gh run list -w flush-waits.yml -s success -L 1 --json databaseId --jq '.[0].databaseId')

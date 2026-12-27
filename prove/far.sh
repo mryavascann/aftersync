@@ -4,7 +4,7 @@
 set -euo pipefail
 if [ "$1" = make ]; then
   modprobe dm-delay 2>/dev/null || { apt-get install -y -q "linux-modules-extra-$(uname -r)" >/tmp/extra.log 2>&1 || tail -3 /tmp/extra.log; modprobe dm-delay; }
-  truncate -s 24G /pool.disk; loop=$(losetup --direct-io=on -f --show /pool.disk); mkfs.ext4 -q -F -E lazy_itable_init=1,lazy_journal_init=1,nodiscard "$loop"
+  truncate -s ${POOL_DISK:-24G} /pool.disk; loop=$(losetup --direct-io=on -f --show /pool.disk); mkfs.ext4 -q -F -E lazy_itable_init=1,lazy_journal_init=1,nodiscard "$loop"
   echo "0 $(blockdev --getsz "$loop") delay $loop 0 0" | dmsetup create far; mkdir -p /var/lib/virtax-pool; mount /dev/mapper/far /var/lib/virtax-pool; dmsetup table far
 elif [ "$1" = stop ]; then dmsetup suspend --noflush --nolockfs far
 elif [ "$1" = go ]; then dmsetup resume far

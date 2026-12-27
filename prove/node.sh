@@ -2,7 +2,7 @@
 # One virtax node on this machine, as docs.virtax.dev/setup/install/one-server says.
 # EXTRA names a file with more [[cluster.*]] tables. POOL is the pool file's size.
 set -euo pipefail
-V=${VIRTAX_VERSION:-0.1.18}
+V=${VIRTAX_VERSION:-0.1.23}
 base=https://storage.googleapis.com/virtax-releases
 dir=${VIRTAX_DIR:-$HOME/one}
 mkdir -p "$dir" ~/.ssh && cd "$dir"

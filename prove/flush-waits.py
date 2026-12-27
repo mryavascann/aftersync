@@ -1,5 +1,5 @@
 """The other way to the same promise: a guest's flush returns once the pool has what was written before it.
-flush-waits.py SRC changes virtax's storage server so, with its own `settled_to`; 0.1.18."""
+flush-waits.py SRC changes virtax's storage server so, with its own `settled_to`; 0.1.23."""
 import sys
 p = sys.argv[1] + "/worker/storage/src/engine/disk.rs"; s = open(p, encoding="utf-8").read()
 old = "    pub fn flush(&self) -> Result<(), DiskError> {\n        Ok(())\n    }\n"
