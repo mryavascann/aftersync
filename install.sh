@@ -41,7 +41,7 @@ else
   work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
   base=${AFTERSYNC_FROM:-https://github.com/$REPO/releases/latest/download}
   { curl -fsSL --retry 3 -o "$work/aftersync.tar.gz" "$base/aftersync-linux-$(uname -m).tar.gz" && curl -fsSL --retry 3 -o "$work/sums" "$base/SHA256SUMS"; } ||
-    stop "no released program could be read from $base. To build it here: apt install clang libbpf-dev libelf-dev zlib1g-dev; cargo build --release"
+    stop "no released program could be read from $base. To build it here: apt install gcc make pkg-config clang libbpf-dev libelf-dev zlib1g-dev; cargo build --release"
   (cd "$work" && grep " aftersync-linux-$(uname -m).tar.gz\$" sums | sed 's/aftersync-linux-[^ ]*/aftersync.tar.gz/' | sha256sum -c --quiet - && tar xzf aftersync.tar.gz)
   from=$work/aftersync here=$work
 fi

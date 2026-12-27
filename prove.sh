@@ -11,7 +11,7 @@ stop() { printf 'nothing was done: %s\n' "$*" >&2; exit 1; }
 [ -e /dev/kvm ] || stop "there is no /dev/kvm here, and a virtax node needs it"
 [ -e /var/lib/virtax/.aftersync-proves ] || ! [ -e /etc/virtax ] || stop "this server is a virtax node already, and this would kill it again and again"
 
-sudo apt-get -qq update && sudo apt-get -qq install -y clang libbpf-dev libelf-dev zlib1g-dev gcc iproute2 ethtool python3-psycopg openssh-server >/dev/null
+sudo apt-get -qq update && sudo apt-get -qq install -y gcc make pkg-config clang libbpf-dev libelf-dev zlib1g-dev iproute2 ethtool python3-psycopg openssh-server >/dev/null
 if [ ! -x target/release/aftersync ]; then
   command -v cargo >/dev/null || { curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null; . "$HOME/.cargo/env"; }
   cargo build --release

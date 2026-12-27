@@ -105,7 +105,10 @@ mod linux {
                 Home::new(&flags.home)?.on()?;
                 let started =
                     std::process::Command::new("systemctl").args(["restart", "aftersync.service"]).status()?;
-                ensure!(started.success(), "systemd did not start aftersync.service");
+                ensure!(
+                    started.success(),
+                    "systemd did not start aftersync.service: `journalctl -u aftersync -u aftersync-mend` says why"
+                );
                 let began = Instant::now();
                 let mut all = false;
                 while !all && began.elapsed() < STANDS {
@@ -141,6 +144,8 @@ mod linux {
     }
 
     const OFF: &str = "off: replies leave at once. `aftersync on` puts the gates back";
+    const DOWN: &str = "no gate stands, although aftersync is not switched off: \
+                        `journalctl -u aftersync -u aftersync-mend` says why";
 
     /// After this long `on` shows what stands and what is still to come: a pool that does not answer takes its time.
     const STANDS: Duration = Duration::from_secs(10);
@@ -178,7 +183,8 @@ mod linux {
 
     fn show(flags: &Flags) -> anyhow::Result<()> {
         let Some(kernel) = standing(flags)? else {
-            println!("{OFF}");
+            let down = flags.home.exists() && !flags.home.join("off").exists();
+            println!("{}", if down { DOWN } else { OFF });
             return Ok(());
         };
         status(&kernel, &flags.taps)?;

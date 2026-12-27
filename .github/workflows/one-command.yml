@@ -10,6 +10,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: take away what a runner has and a fresh server has not
+        run: |
+          sudo apt-get -qq purge -y $(dpkg-query -Wf '${Package} ${db:Status-Status}\n' build-essential dkms 'g++*' 'gcc*' 'clang*' make make-guile 'pkgconf*' libbpf-dev libelf-dev zlib1g-dev 2>/dev/null | awk '$2 == "installed" && $1 !~ /-base$/ { print $1 }') >/dev/null
+          rm -rf ~/.cargo ~/.rustup; hash -r
+          for tool in make pkg-config gcc clang cargo; do if command -v $tool; then echo "$tool is still here"; exit 1; fi; done
       - run: time ./prove.sh ${{ matrix.how }}
       - if: always()
         uses: actions/upload-artifact@v7

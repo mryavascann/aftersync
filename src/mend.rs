@@ -57,7 +57,10 @@ pub enum Mended {
 pub const LOOSE: &str = "replies left without a gate, and what is here may be all there is of what they stand for";
 
 /// Why nothing is set aside where virtax finds that out itself: it reads what is here where the pool has less.
-pub const FINDS_OUT: &str = "this virtax finds out itself whether what is here may be read";
+pub const FINDS_OUT: &str =
+    "after a death this virtax finds out itself which of its own copies it may read, and none is set aside";
+/// What to do when all that the storage server had here is lost.
+const GONE: &str = "https://github.com/mryavascann/aftersync#when-the-storage-servers-directory-is-gone";
 
 /// Why nothing is set aside from under a storage server that runs: aftersync was away as the server came up.
 pub const AT_WORK: &str = "the storage server is at work already, with what is here";
@@ -258,11 +261,10 @@ impl Home {
         } else {
             ensure!(
                 layers.is_dir(),
-                "{} is not there, and {} layers were open in it when the server died. Is its disk mounted? If they were given \
-                 up on purpose, remove {}",
+                "{} is not there, and {} layers were open in it when the server died. Is its disk mounted? If it is lost, \
+                 this says how to go on from the pool: {GONE}",
                 layers.display(),
-                state.layers.len(),
-                self.0.join("open.json").display()
+                state.layers.len()
             );
             if storage == Storage::FindsOut {
                 return Ok(Mended::Nothing(FINDS_OUT));
@@ -640,7 +642,7 @@ mod tests {
         let server = Server::new("unmounted", &LAYERS);
         std::fs::rename(&server.layers, server.at.join("elsewhere")).unwrap();
         let error = format!("{:#}", server.home.mend(&server.layers, "two", Storage::Trusts).unwrap_err());
-        assert!(error.contains("open.json"), "it says what to do: {error}");
+        assert!(error.contains(GONE), "it says where to read what to do: {error}");
         std::fs::rename(server.at.join("elsewhere"), &server.layers).unwrap();
         assert!(matches!(server.home.mend(&server.layers, "two", Storage::Trusts).unwrap(), Mended::SetAside(_)));
     }

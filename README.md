@@ -29,7 +29,7 @@ The first two need only Python 3 and a clone of this repository, the third [a th
 | Plain virtax lost rows that a client saw acknowledged, and aftersync lost none | `python3 prove/table.py prove/numbers/silent-0/silent-0.json` | the two deaths of the picture, counted again from every row that a client was told of | 1 s |
 | The numbers on this page are what the experiments found | `python3 prove/readme.py prove/numbers; git diff --stat README.md` | the numbers made again from the raw results, and no difference. It refuses if a row was lost with aftersync. | 2 s |
 | **Kill the server:** no acknowledged row dies with it | `./prove.sh short` | four deaths on your own server, two of them with plain virtax, and what each one took | about 5 min |
-| **Kill our program:** the gate goes on holding and releasing | `sudo systemctl kill -s KILL aftersync; sudo aftersync status` | every machine still behind its gate, and a higher `WAITED` each time you ask. systemd starts the program again within seconds. | 1 s |
+| **Kill our program:** the gate goes on holding and releasing | `sudo systemctl kill -s KILL aftersync; sudo aftersync status` | every machine still behind its gate, and a higher `WAITED` each time you ask, for one that is writing. systemd starts the program again within seconds. | 1 s |
 | It comes and goes under running machines | `sudo ./install.sh remove; sudo ./install.sh` | every machine behind its gate again, and its connections still open | 4 s |
 
 ## What is lost when a server dies
@@ -159,7 +159,7 @@ sudo aftersync off           # releases everything and takes the gates away; `su
 sudo ./install.sh remove     # removes everything it installed and the copies it set aside, and touches no machine or disk
 ```
 
-To build it: `sudo apt install gcc clang libbpf-dev libelf-dev zlib1g-dev`, then `cargo build --release` with Rust from [rustup.rs](https://rustup.rs). `off` lasts through a restart of virtax, until `on` or another `./install.sh`. Machines keep running and connections stay open while it is installed. Replies pause once, until the pool has caught up.
+To build it: `sudo apt install gcc make pkg-config clang libbpf-dev libelf-dev zlib1g-dev`, then `cargo build --release` with Rust from [rustup.rs](https://rustup.rs). `off` lasts through a restart of virtax, until `on` or another `./install.sh`. Machines keep running and connections stay open while it is installed. Replies pause once, until the pool has caught up.
 
 ```text
 TAP              WAITING    OLDEST    WAITED      MEAN   LONGEST  DROPPED  WAITS FOR
@@ -180,13 +180,13 @@ It is one Rust program with its eBPF inside, and two systemd units.
 
 ### When the storage server's directory is gone
 
-If all of `/var/lib/virtax/storage` is gone after a crash in which every machine had its gate, and virtax's other records are not, aftersync does not let the storage server start, and no machine runs. `journalctl -u aftersync-mend` asks: "Is its disk mounted?" If it is lost and not just unmounted, virtax does not go on by itself either: a storage server with a new store [does not serve a disk that was open](https://github.com/boxd-sh/virtax/blob/v0.1.23/worker/storage/src/engine/engine.rs#L2640), because "what the pool has of it may lack its newest writes". virtax cannot know whether it does. With aftersync the pool lacks nothing that a client was told of over the network, so it is safe to go on from there.
+If all of `/var/lib/virtax/storage` is gone after a crash in which every machine had its gate, and virtax's other records are not, aftersync does not let the storage server start. No machine runs then, although `vx machine list` may still say `running`, and `journalctl -u aftersync-mend` asks: "Is its disk mounted?" If it was only unmounted, mount it: everything comes back by itself within a minute. If it is lost, virtax does not go on by itself either: a storage server with a new store [does not serve a disk that was open](https://github.com/boxd-sh/virtax/blob/v0.1.23/worker/storage/src/engine/engine.rs#L2640), because "what the pool has of it may lack its newest writes". virtax cannot know whether it does. With aftersync the pool lacks nothing that a client was told of over the network, so it is safe to go on from there.
 
 That is one of the deaths in the folded table above. Go on from the pool like this. The empty `layers` directory tells aftersync that the old one was given up, and keeps the storage server from taking its store for a new one:
 
 ```bash
 sudo systemctl stop virtax-worker virtax-storage
-sudo sh -c 'rm -rf /var/lib/virtax/storage/* && mkdir /var/lib/virtax/storage/layers'
+sudo sh -c 'rm -rf /var/lib/virtax/storage/* && mkdir -p /var/lib/virtax/storage/layers'
 sudo systemctl start virtax-storage virtax-worker
 ```
 
