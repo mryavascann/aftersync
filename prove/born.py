@@ -12,9 +12,14 @@ TIMES = int(sys.argv[2]) if len(sys.argv) > 2 else 6
 
 
 def left(tap_before):
-    """How many frames had left each new tap when its gate was there."""
-    lines = re.findall(r"^(virtax-x\w+): a gate is there; (\d*) frames had left", open("/tmp/aftersync.log").read(), re.M)
-    return [int(n or 0) for _, n in lines[tap_before:]], len(lines)
+    """How many packets had left each new tap when its gate was there. Each of the machines that came must be among them."""
+    lines = re.findall(r"^(virtax-x\w+): a gate is there; (\d+) packets had left", open("/tmp/aftersync.log").read(), re.M)
+    return [int(n) for _, n in lines[tap_before:]], len(lines)
+
+
+def told(what, found):
+    rec(what, found)
+    if len(found) != TIMES: raise RuntimeError(f"{len(found)} gates are spoken of, and {TIMES} machines came")
 
 
 try:
@@ -25,11 +30,11 @@ try:
         disk = vx("disk", "copy", next(d["disk"] for d in vx("point", "get", point)["disks"] if d["name"] == "boot"))["id"]; vx("disk", "wait", disk, js=False)
         copy = vx("machine", "create", disk, "--point", point, "--net", f"eth0={dark}", "--name", f"f{i}", "--wait")["id"]
         time.sleep(1.5); vx("machine", "stop", copy, "--force", "--wait", js=False)
-    clients.stop(); found, seen = left(seen); rec("copies of a running machine: frames that had left before its gate", found)
+    clients.stop(); found, seen = left(seen); told("copies of a running machine: packets that had left before its gate", found)
     clients = Load("/tmp/wake.tsv")
     for i in range(TIMES):
         vx("machine", "hibernate", M, "--wait"); vx("machine", "wake", M, "--wait"); time.sleep(1.5)
-    clients.stop(); found, _ = left(seen); rec("one machine asleep and awake: frames that had left before its gate", found)
+    clients.stop(); found, _ = left(seen); told("one machine asleep and awake: packets that had left before its gate", found)
     print(ours.status())
 except Exception as e: went_wrong(e)
 print(host("tail -n 60 /tmp/aftersync.log")); end()

@@ -1,19 +1,33 @@
 {
  "about": {
-  "commit": "0b1a13d",
+  "commit": "818be0a",
   "virtax": "0.1.23",
   "server": {
    "cores": 4,
    "memory_gib": 16
   },
-  "run": "52129676396",
+  "run": "52136157587",
   "asked": [
    "6"
   ],
-  "began": "2026-12-27 15:26:54",
+  "began": "2026-12-27 16:19:38",
   "ended": true,
   "good": true
  },
- "copies of a running machine: frames that had left before its gate": [],
- "one machine asleep and awake: frames that had left before its gate": []
+ "copies of a running machine: packets that had left before its gate": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "one machine asleep and awake: packets that had left before its gate": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ]
 }
