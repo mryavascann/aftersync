@@ -125,7 +125,7 @@ def one(kind, on, k):
     else: mended = come_back(how, ours, frozen)
     back = ready()
     r = after(path) | dict(back_s=back, sound=sound(), behind_kib=left)
-    print(kind, WITH if on else PLAIN, k, r, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|not served|sealed"), flush=True)
+    print(kind, WITH if on else PLAIN, k, r, "\n ", gates, "\n ", mended, "\n ", storage_said("read back from|not served|sealed|set aside"), flush=True)
     if kind == "whole": r |= once_more(ours, path)
     copies or roomy(); return r
 

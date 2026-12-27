@@ -16,7 +16,7 @@ mod linux {
     use aftersync::check;
     use aftersync::keep::{self, Keeper, Places};
     use aftersync::kernel::{Kernel, UNNOTED, UNSEEN};
-    use aftersync::mend::{self, Home, Mended};
+    use aftersync::mend::{self, Home, Mended, Storage};
     use anyhow::{Context, ensure};
     use clap::{Parser, Subcommand};
 
@@ -125,7 +125,7 @@ mod linux {
                 Ok(())
             }
             Command::Mend => {
-                match Home::new(&flags.home)?.mend(&flags.layers, &mend::boot()?, storage_is_at_work())? {
+                match Home::new(&flags.home)?.mend(&flags.layers, &mend::boot()?, storage())? {
                     Mended::Nothing(why) => println!("nothing to mend: {why}"),
                     Mended::SetAside(layers) => {
                         println!(
@@ -203,6 +203,16 @@ mod linux {
 
     fn storage_is_at_work() -> bool {
         matches!(state("virtax-storage.service").as_str(), "active" | "reloading" | "refreshing")
+    }
+
+    /// Where virtax's installer notes what it has put in place on a worker.
+    const INSTALLED: &str = "/var/lib/virtax/installed-server-version-worker";
+
+    fn storage() -> Storage {
+        if storage_is_at_work() {
+            return Storage::AtWork;
+        }
+        std::fs::read_to_string(INSTALLED).map_or(Storage::Trusts, |record| Storage::of(&record))
     }
 
     /// What cannot be noted does not keep the gates from being made, nor from being taken away.

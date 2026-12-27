@@ -1,5 +1,6 @@
 """Puts what the experiments found into the README, between its markers. Takes only runs that ended, in which aftersync kept its
-promise, and that were all made with the same program; and leaves no table without them.
+promise, and that were all made with the same program and the same virtax, but for the hole that virtax has closed; and leaves no
+table without them.
 
 readme.py NUMBERS: a directory with the results of every job, as the workflow leaves them. What `./prove.sh short` left is in
                    NUMBERS/short"""
@@ -16,8 +17,13 @@ PRODUCT = ("src", "build.rs", "Cargo.toml", "Cargo.lock", "install", "install.sh
 def product(commit): return subprocess.run(["git", "rev-parse", *[f"{commit}:{part}" for part in PRODUCT]], capture_output=True, text=True, check=True).stdout
 
 
-if len(made := {(product(r["about"]["commit"]), r["about"]["virtax"]) for r in found.values()}) != 1: sys.exit(f"these are not of one state: { {p: r['about']['commit'] for p, r in found.items()} }")
-short = [p for p in found if os.path.basename(os.path.dirname(p)) == "short"]
+def job(path): return os.path.basename(os.path.dirname(path))
+
+
+OLDER = ("parts",)      # made with the last virtax that had the hole
+programs, virtax = {product(r["about"]["commit"]) for r in found.values()}, {r["about"]["virtax"] for p, r in found.items() if job(p) not in OLDER}
+if len(programs) != 1 or len(virtax) != 1: sys.exit(f"these are not of one state: { {p: (r['about']['commit'], r['about']['virtax']) for p, r in found.items()} }")
+short = [p for p in found if job(p) == "short"]
 NEAR, FAR = "near", "far"
 
 
@@ -112,19 +118,18 @@ def rates():
 
 
 def parts():
-    """What each of the two parts keeps without the other."""
+    """What each of the two parts keeps without the other, on a virtax that still had the hole."""
+    for path, r in found.items():
+        if job(path) == "parts" and f"With virtax {r['about']['virtax']} and the pool" not in text: sys.exit(f"the README names another virtax for `parts` than {r['about']['virtax']}")
     cell = {(kind, side, what): v for _, (kind, side, what), v in each(r"each part, (silent|copy), (.+): (told|gone)")}
     sides = (PLAIN, "replies held, nothing set aside", "copies set aside, replies not held", WITH)
     return table([(DEATHS[kind], *[f"**{sum(cell[kind, side, 'gone']):,}** of {sum(cell[kind, side, 'told']):,}" for side in sides]) for kind in ("silent", "copy") if (kind, PLAIN, "told") in cell])
 
 
-UNFINISHED = {"order-near": "A like experiment with the pool beside the server (`order-near`) did not finish: after a power cut with aftersync on, the machine was running, but for 90 s `sh` was not found in it."}
-
-
-def unfinished():
-    """What the workflow's experiments without a result were, said where their numbers would stand."""
+def missing():
+    """The workflow's experiments without a result. What became of one is for the README to say, and not to be passed over."""
     with open(".github/workflows/prove.yml") as f: jobs = re.findall(r"- \{ name: ([\w-]+)", f.read())
-    return "".join("\n\n" + UNFINISHED[job] for job in jobs if job not in {os.path.basename(os.path.dirname(p)) for p in found})     # one that is not known here has to be written first
+    return sorted(set(jobs) - {job(p) for p in found})
 
 
 def order():
@@ -132,7 +137,7 @@ def order():
     how, cell = dict(gone="Disk lost", power="Power cut"), {}
     for pool, (kind, side, ms), rounds in each(rf"(\w+), ({PLAIN}|{WITH}), (\d+) ms after the new layer began"): cell.setdefault((pool != NEAR, kind, int(ms)), {}).setdefault(side, []).extend(r["later_without_earlier"] for r in rounds if r["counts"])
     shown = lambda xs: " and ".join(f"{x:,}" for x in xs)
-    return table([(f"{how[kind]} {ms} ms after a copy", AWAY[FAR if far else NEAR], shown(c.get(PLAIN, [])), shown(c.get(WITH, []))) for (far, kind, ms), c in sorted(cell.items())]) + unfinished()
+    return table([(f"{how[kind]} {ms} ms after a copy", AWAY[FAR if far else NEAR], shown(c.get(PLAIN, [])), shown(c.get(WITH, []))) for (far, kind, ms), c in sorted(cell.items())])
 
 
 def gap():
@@ -178,10 +183,11 @@ def server():
     has = [r["about"]["server"] for r in found.values() if "server" in r["about"]]
     if not has: return ""
     cores, memory = (" or ".join(map(str, sorted({one[what] for one in has}))) for what in ("cores", "memory_gib"))
-    return (f"Every number on this page comes from `prove/` and `film/`, run on GitHub's hosted runners ({cores} cores, {memory} GiB of memory, nested virtualisation) with virtax {next(iter(made))[1]}. "
+    return (f"Every number on this page comes from `prove/` and `film/`, run on GitHub's hosted runners ({cores} cores, {memory} GiB of memory, nested virtualisation) with virtax {next(iter(virtax))}, but for the one table that names another. "
             f"The raw results are in `prove/numbers/`{runs()}.")
 
 
+if missing() and "partly" not in sys.argv: sys.exit(f"there is no result of {missing()}")
 with open(README, encoding="utf-8") as f: text = f.read()
 for name, make in dict(picture=picture, price=price, cuts=cuts, total=total, more=more, rates=rates, order=order, parts=parts, proof=proof, cost=cost, stream=stream, server=server).items():
     body = make(); print(f"== {name}\n{body}\n")

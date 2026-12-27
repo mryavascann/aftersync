@@ -1,5 +1,5 @@
 """aftersync as a server's owner has it: installed under load, its program killed, the storage server started again, copies taken
-of a machine's disk, the server shut down in order, and all of it taken away again. Two machines live through it: the one these
+of a machine's disk, the server shut down in order, the storage server's directory lost, and all of it taken away again. Two machines live through it: the one these
 things are done to, and a neighbour.
 
 install.py OUT"""
@@ -11,7 +11,8 @@ from pg import *
 from vx import RES, end, ex, rec, vx
 
 node.OURS = OURS = "/usr/local/bin/aftersync"
-ASIDE = "/var/lib/virtax/storage/aftersync-aside"
+STORE = "/var/lib/virtax/storage"
+ASIDE = f"{STORE}/aftersync-aside"
 good = True
 
 
@@ -67,6 +68,15 @@ def in_order():
     return said
 
 
+def emptied():
+    """The server dies and the storage server's directory is gone with it. Then what the README has its owner type, as it stands there."""
+    kill_all(); host(f"systemctl kill -s KILL aftersync; systemctl stop aftersync aftersync-mend; rm -f {HOME}/closed; rm -rf {STORE}/*"); other_boot(); forget()
+    host(f"systemctl start {UNITS} aftersync"); time.sleep(8)
+    rec("the storage server's directory lost: what is said", host("systemctl is-active virtax-storage aftersync-mend; journalctl -u aftersync-mend -n 4 --no-pager -o cat; journalctl -u virtax-storage -n 200 --no-pager -o cat | grep -m1 'so it is not served here'")[-900:])
+    with open("README.md", encoding="utf-8") as f: typed = re.search(r"### When the storage server's directory is gone\n.*?```bash\n(.*?)```", f.read(), re.S)[1]
+    must(typed); must("systemctl start aftersync"); return typed
+
+
 _, NEIGHBOUR = machine("neighbour"); DOOR = prepare(NEIGHBOUR)
 try:
     reached(); reached(port=DOOR); FIRST = up()
@@ -83,6 +93,11 @@ try:
     fresh(); path = "/tmp/order.tsv"; clients = Load(path); time.sleep(2); clients.stop(); time.sleep(.3)
     print("shut down in order:", in_order()); ready(); ready(m=NEIGHBOUR); r = after(path); rec("shut down in order", dict(told=r["told"], gone=r["gone"], set_aside=set_aside()))
     good &= not r["gone"] and not set_aside(); reached(); reached(port=DOOR); FIRST = up()
+    fresh(); fresh(NEIGHBOUR); path = "/tmp/emptied.tsv"; clients = [Load(path), Load(path + ".near", DOOR)]; time.sleep(3)
+    for c in clients: c.all_answered()
+    print("typed:", emptied()); [c.stop() for c in clients]; ready(); ready(m=NEIGHBOUR); r, n = after(path), after(path + ".near", NEIGHBOUR)
+    rec("the storage server's directory lost", dict(told=r["told"], gone=r["gone"], neighbour=dict(told=n["told"], gone=n["gone"])))
+    good &= not r["gone"] and not n["gone"]; reached(); reached(port=DOOR); FIRST = up()
     print(host("systemctl --no-pager --plain list-units 'aftersync*' 'virtax*'; journalctl -u aftersync -n 30 --no-pager -o cat"))
     step("taken away", lambda: must("./install.sh remove"))
     rec("left of it", left()); good &= not left()

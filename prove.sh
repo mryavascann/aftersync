@@ -25,10 +25,10 @@ set -a; . "$state"; set +a
 run() { sudo env FAR=5 PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" PYTHONPATH=prove python3 "prove/$1" "out/$2.json" "${@:3}" >"out/$2.log" 2>&1 || { tail -40 "out/$2.log"; exit 1; }; }
 mkdir -p out
 if [ "${1:-}" = short ]; then
-  run cut.py cut silentx1 copyx1
+  run cut.py cut silentx1 powerx1
   python3 prove/table.py out/cut.json
 else
   run cut.py cut gonex1 silentx1 powerx1 copyx1
-  run order.py order gone@100x1 power@100x1
+  run order.py order gone@100x2
   python3 prove/table.py out/cut.json out/order.json
 fi

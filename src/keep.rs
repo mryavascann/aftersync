@@ -53,7 +53,7 @@ const REST: &str = "what is left here, on this server's disk";
 pub const IDLE: Duration = Duration::from_secs(1);
 const AGAIN: Duration = Duration::from_millis(100);
 const SOON: Duration = Duration::from_millis(10);
-/// In less no pool takes more than one file of a layer.
+/// A pool that takes more than one file of a layer, 64 MiB, in less would take 1.3 GB a second of one disk.
 const CLOSELY: Duration = Duration::from_millis(50);
 const NOW: Duration = Duration::from_millis(1);
 

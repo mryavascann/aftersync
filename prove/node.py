@@ -118,7 +118,7 @@ def come_back(kind, ours, frozen={}):
         if apart: one_disk()
     for name in frozen: host(f"rm -f {LAYERS}/{name}/pushed")
     mended = ours.mend() if ours.on else ""
-    for name, files in frozen.items():
+    for name, files in frozen.items() if "compares" not in mended else ():      # a virtax that compares is left what is here
         begins = int.from_bytes(open(f"{LAYERS}/{name}/layer", "rb").read()[24:32], "little")
         if begins != files << 26: raise RuntimeError(f"the record of {name} says that this server's part begins at {begins}")
         print(f"{name}: its record says that its first {files} files are not here", flush=True)

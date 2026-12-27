@@ -104,7 +104,7 @@ fn read(file: &Path) -> anyhow::Result<Option<Vec<u8>>> {
 }
 
 /// Where this server's own part of a log begins, by the layer's record: 0, or behind all that the pool had when the layer was
-/// opened from there. None when it is not a record we know.
+/// opened from there, or behind what was dropped here since. None when it is not a record we know.
 pub fn begins(record: &[u8]) -> Option<u64> {
     let from = record.get(24..32)?.try_into().ok()?;
     record.starts_with(b"VXLL\x01\0").then(|| u64::from_le_bytes(from))

@@ -1,5 +1,6 @@
 """aftersync does two things about a row that is gone: it holds replies until the pool has what they stand on, and after a power cut
-it sets local copies aside that may be shorter than the pool's. What does each of them keep without the other?
+it sets local copies aside that may be shorter than the pool's. What does each of them keep without the other? The second is for a
+virtax before 0.1.21: a newer one compares the two itself, aftersync leaves the copies to it, and sides that differ in that do not.
 
 parts.py OUT N [MS...]    every death N times with each: neither, the replies held only, the copies set aside only, both. Then, with
                           both, how long eight clients wait for a pool whose synced writes take so much longer
@@ -43,7 +44,7 @@ def one(kind, side, k):
     if kind == "silent": pool(FAR)
     if side == HELD: ours.on = False       # what may be short stays where it is
     mended = come_back(how, ours); ready(); r = after(path) | dict(sound=sound(), behind_kib=left)
-    print(kind, side, k, r, "\n ", mended, "\n ", storage_said("read back from|not served"), flush=True); roomy(); return r
+    print(kind, side, k, r, "\n ", mended, "\n ", storage_said("read back from|not served|set aside"), flush=True); roomy(); return r
 
 
 good, found = True, {}
