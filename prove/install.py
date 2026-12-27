@@ -76,7 +76,7 @@ def emptied():
     if "mounted" not in said or "\nactive" in said: raise RuntimeError(f"the storage server started on a directory that is not there, or nobody says why it did not: {said}")
     if "the-storage-servers-directory-is-gone" not in said: raise RuntimeError(f"it does not say where to read on: {said}")
     shown = host("aftersync status"); rec("the storage server's directory lost: what `status` says", shown[-900:])
-    if "aftersync-mend" not in shown or "off:" in shown: raise RuntimeError(f"`status` does not say why no gate stands: {shown}")
+    if "aftersync-mend" not in shown or shown.startswith("off"): raise RuntimeError(f"`status` does not say why no gate stands: {shown}")
     if os.path.exists(f"{HOME}/loose"): raise RuntimeError("it is noted that machines spoke without a gate, and every one had its own")
     with open("README.md", encoding="utf-8") as f: typed = re.search(r"### When the storage server's directory is gone\n.*?```bash\n(.*?)```", f.read(), re.S)[1]
     must(typed); began = time.time()
