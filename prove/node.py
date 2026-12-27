@@ -138,6 +138,12 @@ def pool(delay):
     if took := re.search(r"takes ([\d.]+) ms", said): ABOUT["a_synced_write_to_the_pool_ms"] = float(took[1])
 
 
+def narrow(mb):
+    """The pool's disk takes no more than so many MB a second from the storage server, however fast it is."""
+    if not os.path.exists("/dev/mapper/far"): return
+    must(f"systemctl set-property --runtime virtax-storage IOWriteBandwidthMax='/dev/mapper/far {mb}M'"); ABOUT["the_pool_takes_mb_a_second"] = mb
+
+
 def pool_said():
     """What the storage server said of a pool with too little room in it. Nothing, when there was room all along."""
     return host("journalctl -u virtax-storage --no-pager -o cat | grep -E 'waits for room in the pool|segments free' | tail -2 | cut -c1-400")

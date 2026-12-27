@@ -136,7 +136,9 @@ def order():
     """Later records that are there while earlier ones are not: one number for each death."""
     how, cell = dict(gone="Disk lost", power="Power cut"), {}
     for pool, (kind, side, ms), rounds in each(rf"(\w+), ({PLAIN}|{WITH}), (\d+) ms after the new layer began"): cell.setdefault((pool != NEAR, kind, int(ms)), {}).setdefault(side, []).extend(r["later_without_earlier"] for r in rounds if r["counts"])
-    shown = lambda xs: " and ".join(f"{x:,}" for x in xs)
+    for path, r in found.items():
+        if job(path).startswith("order") and f"at most {r['about'].get('the_pool_takes_mb_a_second')} MB a second" not in text: sys.exit(f"the README says something else of how much the pool took in `{job(path)}`")
+    shown = lambda xs: ", ".join(f"{x:,}" for x in xs)
     return table([(f"{how[kind]} {ms} ms after a copy", AWAY[FAR if far else NEAR], shown(c.get(PLAIN, [])), shown(c.get(WITH, []))) for (far, kind, ms), c in sorted(cell.items())])
 
 

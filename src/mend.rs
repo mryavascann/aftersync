@@ -138,6 +138,35 @@ impl Home {
         note().context("the note `loose`")
     }
 
+    /// What cannot be noted does not keep the gates from being made, nor from being taken away.
+    pub fn loosen_or_say(&self) {
+        if let Err(error) = self.loosen() {
+            eprintln!(
+                "it is not noted that replies leave without a gate, and a power cut is mended as if none had: {error:#}"
+            );
+        }
+    }
+
+    /// What was open, unless the server died since and it is not mended.
+    pub fn mended(&self, boot: &str) -> anyhow::Result<State> {
+        let before = self.state()?.unwrap_or_default();
+        ensure!(
+            before.boot == boot || before.layers.is_empty(),
+            "the server died, and what was open then is not mended: `aftersync mend` has to run before the storage server starts"
+        );
+        Ok(before)
+    }
+
+    /// As aftersync begins. Before all is mended it does not, and notes nothing: [`Home::mend`] goes by what was noted when the
+    /// server died. With no gates `standing`, machines may have spoken without one.
+    pub fn begin(&self, boot: &str, standing: bool) -> anyhow::Result<()> {
+        self.mended(boot)?;
+        if !standing {
+            self.loosen_or_say();
+        }
+        Ok(())
+    }
+
     pub fn is_loose(&self) -> bool {
         self.0.join("loose").exists()
     }
@@ -614,6 +643,23 @@ mod tests {
         assert!(error.contains("open.json"), "it says what to do: {error}");
         std::fs::rename(server.at.join("elsewhere"), &server.layers).unwrap();
         assert!(matches!(server.home.mend(&server.layers, "two", Storage::Trusts).unwrap(), Mended::SetAside(_)));
+    }
+
+    /// Our unit starts whether or not the one that mends could.
+    #[test]
+    fn a_start_before_the_disk_is_mounted_does_not_change_what_is_mended_then() {
+        let server = Server::new("toosoon", &LAYERS);
+        std::fs::rename(&server.layers, server.at.join("elsewhere")).unwrap();
+        server.home.mend(&server.layers, "two", Storage::Trusts).expect_err("the layers are not there");
+        server.home.begin("two", false).expect_err("what was open is not mended");
+        assert!(!server.home.is_loose(), "every machine had its gate when the server died");
+        std::fs::rename(server.at.join("elsewhere"), &server.layers).unwrap();
+        assert!(matches!(server.home.mend(&server.layers, "two", Storage::Trusts).unwrap(), Mended::SetAside(_)));
+        server.home.tighten().unwrap();
+        server.home.begin("two", true).unwrap();
+        assert!(!server.home.is_loose(), "the gates stand");
+        server.home.begin("two", false).unwrap();
+        assert!(server.home.is_loose());
     }
 
     #[test]

@@ -243,11 +243,8 @@ fn under(asking: &BTreeSet<String>, disks: &Disks) -> BTreeSet<String> {
 
 impl Keeper {
     pub fn new(kernel: Kernel, places: Places, home: Home) -> anyhow::Result<Self> {
-        let (boot, before) = (mend::boot()?, home.state()?.unwrap_or_default());
-        ensure!(
-            before.boot == boot || before.layers.is_empty(),
-            "the server died, and what was open then is not mended: `aftersync mend` has to run before the storage server starts"
-        );
+        let boot = mend::boot()?;
+        let before = home.mended(&boot)?;
         let taps = taps(&places.taps)?;
         let loose = home.is_loose() || kernel.gated().is_empty() || taps.values().any(|tap| !kernel.is_gated(*tap));
         // The gates come first, whatever can be noted: with none of it noted, no machine says what hangs on it.

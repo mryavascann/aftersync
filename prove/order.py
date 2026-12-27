@@ -3,7 +3,8 @@ server dies a moment later. Is what comes back the disk as it once was, or one w
 
 order.py OUT KIND@MSxN...: how the server dies, as in cut.py; how long after the first record in the disk's new layer; and how
 many rounds of it count for each side, by turns. A round counts when it could have gone wrong: the new layer had records, and the
-old one was not all in the pool. That is judged from the storage server's files, for both sides alike."""
+old one was not all in the pool. That is judged from the storage server's files, for both sides alike. The pool takes less than the
+program writes, so that the old layer is still on its way there: a pool that keeps up has it before the server dies."""
 import re, subprocess, sys, threading, time
 
 from logs import LAYERS, behind, records
@@ -66,7 +67,7 @@ def one(number, kind, on, ms):
 good, number = True, 1_000_000
 try:
     ready(); DISK = ex(M, "sh", "-c", "for d in /sys/block/vd*; do [ $(cat $d/size) = 6291456 ] && echo /dev/${d##*/}; done").strip(); ex(M, "sync")
-    one_disk(); time.sleep(8); pool(os.environ.get("FAR") or 0)
+    one_disk(); time.sleep(8); pool(os.environ.get("FAR") or 0); narrow(40)
     for kind, ms, times in ROUNDS:
         found = {PLAIN: [], WITH: []}
         for k, on in by_turns(3 * int(times)):
@@ -75,6 +76,6 @@ try:
             number += 1; r = one(number, kind, on, int(ms)); found[side].append(r); rec(f"{kind}, {side}, {ms} ms after the new layer began", found[side])
             if on: good &= r["later_without_earlier"] == 0
         for side, rs in found.items():
-            if sum(r["counts"] for r in rs) < int(times): print(f"{kind}, {side}: only {sum(r['counts'] for r in rs)} of {len(rs)} rounds could have gone wrong", flush=True)
+            if sum(r["counts"] for r in rs) < int(times): good = False; print(f"{kind}, {side}: only {sum(r['counts'] for r in rs)} of {len(rs)} rounds could have gone wrong", flush=True)
 except Exception as e: went_wrong(e)
 print(host("tail -n 25 /tmp/aftersync.log")); end(good)

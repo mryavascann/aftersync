@@ -96,9 +96,9 @@ A push to the pool that is 10 ms away takes about 20 ms, and what is written whi
 
 ## Two holes we found on the way
 
-**A later write without an earlier one.** Right after a copy, virtax pushes the old layer and the new one side by side. If the server dies then, the pool can hold a later write without an earlier one, although the machine flushed between the two. In one of these deaths records 0 to 1,609 and 4,365 to 4,484 came back, and nothing in between. A database relies on a flushed write being there when a later one is. With aftersync, a layer's push waits until the layers below it are in the pool.
+**A later write without an earlier one.** Right after a copy, virtax pushes the old layer and the new one side by side. If the server dies while the old one is still on its way, the pool can hold a later write without an earlier one, although the machine flushed between the two. In one of these deaths records 0 to 1,609 and 4,365 to 4,484 came back, and nothing in between. A database relies on a flushed write being there when a later one is. With aftersync, a layer's push waits until the layers below it are in the pool.
 
-Here a program writes numbered 64 KiB records and flushes each before the next. Each number is one death: how many records survived although an earlier one was missing.
+Here a program writes numbered 64 KiB records and flushes each before the next, faster than the pool takes them: at most 40 MB a second. Each number is one death: how many records survived although an earlier one was missing.
 
 | How the server dies | Pool | Plain virtax | With aftersync |
 |---|---|---|---|
@@ -182,9 +182,9 @@ It is one Rust program with its eBPF inside, and two systemd units.
 
 ### When the storage server's directory is gone
 
-If all of `/var/lib/virtax/storage` is lost and virtax's other records are not, the storage server does not serve a disk that was open. [Its log says why](https://github.com/boxd-sh/virtax/blob/v0.1.23/worker/storage/src/engine/engine.rs#L2640): "what the pool has of it may lack its newest writes". virtax cannot know whether it does, and it keeps refusing. With aftersync the pool lacks nothing that a client was told of over the network, as long as every machine had its gate, so it is safe to go on from there.
+If all of `/var/lib/virtax/storage` is gone after a crash and virtax's other records are not, aftersync does not let the storage server start, and no machine runs. `journalctl -u aftersync-mend` asks: "Is its disk mounted?" If it is lost and not just unmounted, virtax does not go on by itself either: a storage server with a new store [does not serve a disk that was open](https://github.com/boxd-sh/virtax/blob/v0.1.23/worker/storage/src/engine/engine.rs#L2640), because "what the pool has of it may lack its newest writes". virtax cannot know whether it does. With aftersync the pool lacks nothing that a client was told of over the network, as long as every machine had its gate, so it is safe to go on from there.
 
-That is one of the deaths in the folded table above. virtax refused the disk every time. With no machine running, go on from the pool like this. The empty `layers` directory keeps the storage server from taking its store for a new one:
+That is one of the deaths in the folded table above. Go on from the pool like this. The empty `layers` directory tells aftersync that the old one was given up, and keeps the storage server from taking its store for a new one:
 
 ```bash
 sudo systemctl stop virtax-worker virtax-storage

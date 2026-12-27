@@ -78,9 +78,8 @@ mod linux {
             Command::Run => {
                 let home = Home::new(&flags.home)?;
                 // What is there is taken away before anything new stands, and nothing new may ever.
-                if Kernel::going_on(&flags.pins, &flags.layers)?.is_none() {
-                    loosen(&home);
-                }
+                let standing = Kernel::going_on(&flags.pins, &flags.layers)?.is_some();
+                home.begin(&mend::boot()?, standing)?;
                 keep::run(Keeper::new(Kernel::up(&flags.pins, &flags.layers)?, places, home)?)
             }
             Command::Check => {
@@ -96,7 +95,7 @@ mod linux {
                     if let Err(error) = home.off() {
                         eprintln!("virtax's worker brings the gates back when it is started again: {error:#}");
                     }
-                    loosen(&home);
+                    home.loosen_or_say();
                 }
                 Kernel::off(&flags.pins)?;
                 println!("{OFF}");
@@ -213,15 +212,6 @@ mod linux {
             return Storage::AtWork;
         }
         std::fs::read_to_string(INSTALLED).map_or(Storage::Trusts, |record| Storage::of(&record))
-    }
-
-    /// What cannot be noted does not keep the gates from being made, nor from being taken away.
-    fn loosen(home: &Home) {
-        if let Err(error) = home.loosen() {
-            eprintln!(
-                "it is not noted that replies leave without a gate, and a power cut is mended as if none had: {error:#}"
-            );
-        }
     }
 
     fn status(kernel: &Kernel, taps: &str) -> anyhow::Result<()> {

@@ -72,9 +72,15 @@ def emptied():
     """The server dies and the storage server's directory is gone with it. Then what the README has its owner type, as it stands there."""
     kill_all(); host(f"systemctl kill -s KILL aftersync; systemctl stop aftersync aftersync-mend; rm -f {HOME}/closed; rm -rf {STORE}/*"); other_boot(); forget()
     host(f"systemctl start {UNITS} aftersync"); time.sleep(8)
-    rec("the storage server's directory lost: what is said", host("systemctl is-active virtax-storage aftersync-mend; journalctl -u aftersync-mend -n 4 --no-pager -o cat; journalctl -u virtax-storage -n 200 --no-pager -o cat | grep -m1 'so it is not served here'")[-900:])
+    said = host("journalctl -u aftersync-mend -n 40 --no-pager -o cat | grep -m1 'Is its disk mounted'; systemctl is-active virtax-storage aftersync-mend"); rec("the storage server's directory lost: what is said", said[-900:])
+    if "mounted" not in said or "\nactive" in said: raise RuntimeError(f"the storage server started on a directory that is not there, or nobody says why it did not: {said}")
+    if os.path.exists(f"{HOME}/loose"): raise RuntimeError("it is noted that machines spoke without a gate, and every one had its own")
     with open("README.md", encoding="utf-8") as f: typed = re.search(r"### When the storage server's directory is gone\n.*?```bash\n(.*?)```", f.read(), re.S)[1]
-    must(typed); must("systemctl start aftersync"); return typed
+    must(typed); began = time.time()
+    while host("systemctl is-active aftersync").strip() != "active":
+        if time.time() - began > 60: raise RuntimeError("aftersync did not come back by itself")
+        time.sleep(.2)
+    return typed
 
 
 _, NEIGHBOUR = machine("neighbour"); DOOR = prepare(NEIGHBOUR)
