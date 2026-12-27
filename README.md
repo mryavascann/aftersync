@@ -17,7 +17,7 @@ aftersync does three things about that:
 3. **Where virtax is older than 0.1.21, it sets a short local copy aside.** After a power cut the server's own copy of a layer can end earlier than the pool's, and [such a virtax can open it all the same](#two-holes-we-found-on-the-way). aftersync moves that copy away before virtax starts, and virtax reads the layer from the pool. Since 0.1.21 virtax finds out itself which copy it may read, and aftersync leaves them alone.
 
 <!-- price -->
-The price is latency, and it depends on the pool. With one 10 ms away, a client of the Postgres below waits 42 ms for a row instead of 1. An upload to Nextcloud, with 41 flushes, takes 289 ms instead of 264, and from 848 to 1,649 if every flush waits ([more of this](#what-it-costs), [and how it varied](#the-same-runs-three-times)).
+The price is latency, and it depends on the pool. With one 10 ms away, a client of the Postgres below waits 42 ms for a row instead of 1. An upload to Nextcloud, with 41 flushes, takes 221 to 289 ms instead of 196 to 264, and 848 to 1,649 if every flush waits: the means of [three runs](#the-same-runs-three-times) ([more of this](#what-it-costs)).
 <!-- /price -->
 
 ## Check it
@@ -151,11 +151,11 @@ power cut                             with aftersync            1,054        0  
 Every result on this page comes from `prove/` and `film/`, run on GitHub's hosted runners (4 cores, 16 GiB of memory, nested virtualisation) with virtax 0.1.23, but for the one table that names another. The raw results are in `prove/numbers/`, the logs [here](https://github.com/mryavascann/aftersync/actions/runs/52129676396) [and here](https://github.com/mryavascann/aftersync/actions/runs/52136157587).
 <!-- /server -->
 
-They were measured with aftersync as it was at [0b1a13d](https://github.com/mryavascann/aftersync/tree/0b1a13d). What it does has not changed since, only what it says.
+They were measured with aftersync as it was at [0b1a13d](https://github.com/mryavascann/aftersync/tree/0b1a13d), and the other two of the three runs below with 98992fc and e80d70a. What it does was the same in all of them and has not changed since, only what it says.
 
 ### The same runs, three times
 
-In the form that they have now, all the experiments ran three times with virtax 0.1.23, and with an aftersync that did the same. It lost no row in any of them. What plain virtax loses, and what a flush that waits costs, is a matter of timing and of the runner:
+Since the experiment on the order of writes got its present form, all the experiments ran three times, with virtax 0.1.23 (`parts` with 0.1.20) and with an aftersync that did the same. While it was on, it lost no row in any of them. What plain virtax loses, and what a flush that waits costs, is a matter of timing and of the runner:
 
 | Run | Rows lost with aftersync | Later writes without an earlier one: plain virtax | With aftersync | An upload to Nextcloud, pool 10 ms away, ms: plain virtax | With aftersync | Every flush waits |
 |---|---|---|---|---|---|---|

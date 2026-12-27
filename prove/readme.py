@@ -110,9 +110,9 @@ def price():
     for pool, (side,), v in each(rf"nextcloud, ({PLAIN}|{WITH}|{WAITS}), ms, \d"):
         if pool == FAR: upload.setdefault(side, []).append(v)
     if not waits or not upload: return ""
-    ms = {side: sum(v["median"] for v in vs) / len(vs) for side, vs in upload.items()}
+    far_apart = lambda i: "{:,.0f} to {:,.0f}".format(min(t["upload"][i] for t in times()), max(t["upload"][i] for t in times()))
     return (f"The price is latency, and it depends on the pool. With one 10 ms away, a client of the Postgres below waits {middle(waits[WITH]):.0f} ms for a row instead of {middle(waits[PLAIN]):.0f}. "
-            f"An upload to Nextcloud, with {middle([v['flushes_each'] for vs in upload.values() for v in vs]):.0f} flushes, takes {ms[WITH]:,.0f} ms instead of {ms[PLAIN]:,.0f}, and from {min(t['upload'][2] for t in times()):,.0f} to {max(t['upload'][2] for t in times()):,.0f} if every flush waits ([more of this](#what-it-costs), [and how it varied](#the-same-runs-three-times)).")
+            f"An upload to Nextcloud, with {middle([v['flushes_each'] for vs in upload.values() for v in vs]):.0f} flushes, takes {far_apart(1)} ms instead of {far_apart(0)}, and {far_apart(2)} if every flush waits: the means of [three runs](#the-same-runs-three-times) ([more of this](#what-it-costs)).")
 
 
 def rates():
