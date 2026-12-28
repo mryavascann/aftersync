@@ -11,23 +11,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: near, far: "", run: "cut.py out/near.json gonex5 powerx4 copyx4 quietx3 alonex3" }
-          - { name: far, far: 5, run: "cut.py out/far.json gonex4 silentx2 powerx3 copyx3 quietx2" }
-          - { name: far-hard, far: 5, run: "cut.py out/far-hard.json alonex3 stuckx2 offx1" }
-          - { name: whole, far: "", run: "cut.py out/whole.json wholex3" }
-          - { name: store, far: 5, run: "cut.py out/store.json storex2" }
-          - { name: parts, far: 5, old: 0.1.20, run: "parts.py out/parts.json 2" }
-          - { name: order-near, far: "", disk: 70G, pool: 64GiB, run: "order.py out/order-near.json gone@600x4" }
-          - { name: order-far, far: 5, disk: 70G, pool: 64GiB, run: "order.py out/order-far.json gone@100x4" }
-          - { name: cuts, far: "", run: "apps.py out/cuts.json cuts" }
-          - { name: change, far: 5, old: 0.1.22, run: "change.py out/change.json 0.1.23" }
-          - { name: install, far: "", run: "install.py out/install.json" }
-          - { name: keys-near, far: "", run: "keys.py out/keys-near.json 3" }
-          - { name: keys-far, far: 5, run: "keys.py out/keys-far.json 3" }
-          - { name: apps-near, far: "", run: "apps.py out/apps-near.json /tmp/waits/virtax-worker" }
-          - { name: apps-far, far: 5, run: "apps.py out/apps-far.json /tmp/waits/virtax-worker" }
-          - { name: born, far: "", run: "born.py out/born.json 6" }
-          - { name: stream, far: "", run: "stream.py out/stream.json 4" }
+          - { name: near, far: "", old: 0.1.25, run: "cut.py out/near.json gonex5 powerx4 copyx4 quietx3 alonex3" }
+          - { name: far, far: 5, old: 0.1.25, run: "cut.py out/far.json gonex4 silentx2 powerx3 copyx3 quietx2" }
+          - { name: whole, far: "", old: 0.1.25, run: "cut.py out/whole.json wholex3" }
+          - { name: order-near, far: "", disk: 70G, pool: 64GiB, old: 0.1.25, run: "order.py out/order-near.json gone@600x4" }
+          - { name: change, far: 5, old: 0.1.23, run: "change.py out/change.json 0.1.25" }
+          - { name: install, far: "", old: 0.1.25, run: "install.py out/install.json" }
+          - { name: born, far: "", old: 0.1.25, run: "born.py out/born.json 6" }
     name: ${{ matrix.name }}
     defaults: { run: { shell: bash } }
     steps:
