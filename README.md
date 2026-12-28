@@ -1,6 +1,6 @@
 # aftersync
 
-**aftersync holds back what a virtax machine sends over the network until the pool, the shared storage behind its disks, has everything the machine had written by then.** When the server dies, the pool has every row that a client saw acknowledged. Nothing changes inside the machine, and virtax runs unmodified. [The video](https://youtu.be/FA7VrR7q7-g) shows one server die twice, without it and with it.
+**aftersync holds back what a virtax machine sends over the network until the pool, the shared storage behind its disks, has everything the machine had written by then.** When the server dies, the pool has every row that a client saw acknowledged. Nothing changes inside the machine, and virtax runs unmodified. [The video](https://youtu.be/8NSd4LtS9M8) shows one server die twice, without it and with it.
 
 ![Every acknowledged row of one run, as a dot. With plain virtax the last of them are missing after the server's death; with aftersync none is.](docs/one-death.png)
 
